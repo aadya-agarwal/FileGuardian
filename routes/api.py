@@ -1,0 +1,513 @@
+"""
+FileGuardian 2.0 – Flask Routes (API + SSE + FIM + Incidents + Exporter)
+"""
+import os
+import json
+import queue
+import threading
+import logging
+from flask import Blueprint, jsonify, request, Response
+
+from database import db
+from core import monitor, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking
+from core.policy_engine import refresh_rules_from_db
+import config
+
+logger = logging.getLogger(__name__)
+api_bp = Blueprint("api", __name__, url_prefix="/api")
+
+# ─── SSE event queue ──────────────────────────────────────────────────────────
+_sse_queues: list = []
+_sse_lock = threading.Lock()
+
+def _sse_broadcast(ev: dict):
+    """Push event to all SSE subscribers."""
+    payload = json.dumps(ev, default=str)
+    with _sse_lock:
+        for q in list(_sse_queues):
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
+# Register callback once module is imported
+monitor.add_event_callback(_sse_broadcast)
+
+
+# ─── Input helpers ────────────────────────────────────────────────────────────
+
+INCIDENT_STATUSES = {"OPEN", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE", "CLOSED"}
+ALERT_STATUSES    = {"UNACKNOWLEDGED", "ACKNOWLEDGED", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE"}
+MAX_PAGE          = 1000
+MAX_BENCHMARK     = 5000
+
+
+class BadRequest(ValueError):
+    pass
+
+
+@api_bp.errorhandler(BadRequest)
+def _bad_request(exc):
+    return jsonify({"error": str(exc)}), 400
+
+
+def _int(value, name: str, default: int, lo: int, hi: int) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise BadRequest(f"'{name}' must be an integer") from None
+    if not lo <= n <= hi:
+        raise BadRequest(f"'{name}' must be between {lo} and {hi}")
+    return n
+
+
+def _arg_int(name: str, default: int, lo: int = 0, hi: int = MAX_PAGE) -> int:
+    return _int(request.args.get(name), name, default, lo, hi)
+
+
+def _allowed_roots() -> list:
+    roots = {os.path.abspath(p["path"]) for p in db.get_monitored_paths() if p.get("path")}
+    if monitor.get_watch_dir():
+        roots.add(os.path.abspath(monitor.get_watch_dir()))
+    return [os.path.normcase(r) for r in roots]
+
+
+def _require_monitored_path(path: str) -> str:
+    """
+    Reject paths outside the monitored directories, so the API cannot be used
+    to read metadata of arbitrary files on the machine (e.g. ~/.ssh).
+    """
+    if not path:
+        raise BadRequest("path required")
+    real = os.path.normcase(os.path.realpath(os.path.abspath(path)))
+    for root in _allowed_roots():
+        root_real = os.path.normcase(os.path.realpath(root))
+        if real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep):
+            return os.path.abspath(path)
+    raise BadRequest("path is outside the monitored directories")
+
+
+# ─── SSE Stream ───────────────────────────────────────────────────────────────
+
+@api_bp.route("/stream")
+def event_stream():
+    """Server-Sent Events endpoint for live dashboard updates."""
+    q: queue.Queue = queue.Queue(maxsize=100)
+    with _sse_lock:
+        _sse_queues.append(q)
+
+    def generate():
+        try:
+            while True:
+                try:
+                    data = q.get(timeout=15)
+                    yield f"data: {data}\n\n"
+                except queue.Empty:
+                    yield ": heartbeat\n\n"
+        except GeneratorExit:
+            pass
+        finally:
+            with _sse_lock:
+                try:
+                    _sse_queues.remove(q)
+                except ValueError:
+                    pass
+
+    return Response(generate(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── Stats / Dashboard ────────────────────────────────────────────────────────
+
+@api_bp.route("/stats")
+def stats():
+    s = db.get_event_stats()
+    perf = monitor.get_perf_stats()
+    eps  = db.get_events_per_minute()
+    fim_entries = len(db.get_fim_baseline())
+    incidents = len(db.get_incidents(status="OPEN"))
+    return jsonify({
+        **s,
+        **perf,
+        "events_per_minute": eps,
+        "fim_baseline_count": fim_entries,
+        "open_incidents_count": incidents,
+    })
+
+
+@api_bp.route("/events")
+def events():
+    limit  = _arg_int("limit", 100)
+    offset = _arg_int("offset", 0, hi=10_000_000)
+    status = request.args.get("status")
+    op     = request.args.get("operation")
+    path   = request.args.get("file_path")
+    user   = request.args.get("username")
+    sev    = request.args.get("severity")
+    rule   = request.args.get("rule_id")
+    ack    = request.args.get("ack_status")
+    evs    = db.get_events(
+        limit=limit, offset=offset, status=status, operation=op,
+        file_path=path, username=user, severity=sev, rule_id=rule,
+        ack_status=ack
+    )
+    return jsonify(evs)
+
+
+@api_bp.route("/events/<int:event_id>")
+def event_detail(event_id: int):
+    row = db.get_event_by_id(event_id)
+    if row:
+        return jsonify(row)
+    return jsonify({"error": "not found"}), 404
+
+
+@api_bp.route("/alerts")
+def alerts():
+    limit  = _arg_int("limit", 50)
+    offset = _arg_int("offset", 0, hi=10_000_000)
+    rule   = request.args.get("rule_id")
+    sev    = request.args.get("severity")
+    ack    = request.args.get("ack_status")
+    evs    = db.get_events(
+        limit=limit, offset=offset, status="SUSPICIOUS",
+        rule_id=rule, severity=sev, ack_status=ack
+    )
+    return jsonify(evs)
+
+
+@api_bp.route("/alerts/<int:event_id>/ack", methods=["POST"])
+def acknowledge_alert(event_id: int):
+    data = request.get_json(silent=True) or {}
+    status = str(data.get("status", "ACKNOWLEDGED")).upper()
+    if status not in ALERT_STATUSES:
+        raise BadRequest(f"status must be one of {sorted(ALERT_STATUSES)}")
+    notes = str(data.get("notes", ""))[:2000]
+    user = data.get("user", "admin")
+    if db.acknowledge_event(event_id, ack_by=user, status=status, notes=notes):
+        return jsonify({"ok": True, "event_id": event_id, "status": status})
+    return jsonify({"error": "Acknowledgement failed"}), 500
+
+
+@api_bp.route("/alerts/history")
+def alert_history():
+    event_id = request.args.get("event_id", type=int)
+    history = db.get_acknowledgement_history(event_id=event_id)
+    return jsonify(history)
+
+
+# ─── File Integrity Monitoring (FIM) ──────────────────────────────────────────
+
+@api_bp.route("/fim/baseline", methods=["GET"])
+def get_fim_baseline():
+    path = request.args.get("path")
+    baseline = db.get_fim_baseline(file_path=path)
+    return jsonify(baseline)
+
+
+@api_bp.route("/fim/baseline/init", methods=["POST"])
+def init_fim_baseline():
+    data = request.get_json(silent=True) or {}
+    path = _require_monitored_path(data.get("path") or monitor.get_watch_dir() or config.DEFAULT_WATCH_DIR)
+    recursive = bool(data.get("recursive", True))
+    user = data.get("user", "admin")
+
+    result = fim.add_to_baseline(path, admin_user=user, recursive=recursive)
+    return jsonify(result)
+
+
+@api_bp.route("/fim/baseline", methods=["DELETE"])
+def delete_fim_baseline():
+    data = request.get_json(silent=True) or {}
+    path = data.get("path") or request.args.get("path")
+    if not path:
+        return jsonify({"error": "Path required"}), 400
+    user = data.get("user", "admin")
+    ok = fim.remove_from_baseline(path, admin_user=user)
+    return jsonify({"ok": ok, "path": path})
+
+
+@api_bp.route("/fim/scan", methods=["POST"])
+def run_fim_scan():
+    result = fim.run_full_fim_scan()
+    return jsonify(result)
+
+
+@api_bp.route("/fim/scans", methods=["GET"])
+def get_fim_scans():
+    scans = db.get_fim_scans()
+    return jsonify(scans)
+
+
+# ─── Incidents & Timeline ─────────────────────────────────────────────────────
+
+@api_bp.route("/incidents", methods=["GET"])
+def get_incidents():
+    status = request.args.get("status")
+    severity = request.args.get("severity")
+    limit = _arg_int("limit", 50)
+    incidents = db.get_incidents(status=status, severity=severity, limit=limit)
+    return jsonify(incidents)
+
+
+@api_bp.route("/incidents/<incident_id>", methods=["GET"])
+def get_incident_timeline(incident_id: str):
+    timeline = incident_manager.get_incident_timeline(incident_id)
+    if timeline:
+        return jsonify(timeline)
+    return jsonify({"error": "Incident not found"}), 404
+
+
+@api_bp.route("/incidents/<incident_id>/status", methods=["PUT"])
+def update_incident_status(incident_id: str):
+    data = request.get_json(silent=True) or {}
+    new_status = str(data.get("status", "INVESTIGATING")).upper()
+    if new_status not in INCIDENT_STATUSES:
+        raise BadRequest(f"status must be one of {sorted(INCIDENT_STATUSES)}")
+    ok = db.update_incident_status(incident_id, new_status)
+    return jsonify({"ok": ok, "incident_id": incident_id, "status": new_status})
+
+
+# ─── Evidence & Security Reports Export ───────────────────────────────────────
+
+@api_bp.route("/export/events.csv")
+def export_events_csv_route():
+    status = request.args.get("status")
+    sev = request.args.get("severity")
+    csv_data = exporter.export_events_csv(limit=5000, status=status, severity=sev)
+    return Response(csv_data, mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_events.csv"})
+
+
+@api_bp.route("/export/events.json")
+def export_events_json_route():
+    status = request.args.get("status")
+    sev = request.args.get("severity")
+    json_data = exporter.export_events_json(limit=5000, status=status, severity=sev)
+    return Response(json_data, mimetype="application/json",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_events.json"})
+
+
+@api_bp.route("/export/alerts.csv")
+def export_alerts_csv_route():
+    csv_data = exporter.export_alerts_csv()
+    return Response(csv_data, mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_alerts.csv"})
+
+
+@api_bp.route("/export/alerts.json")
+def export_alerts_json_route():
+    json_data = exporter.export_alerts_json()
+    return Response(json_data, mimetype="application/json",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_alerts.json"})
+
+
+@api_bp.route("/export/incidents.csv")
+def export_incidents_csv_route():
+    csv_data = exporter.export_incidents_csv()
+    return Response(csv_data, mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_incidents.csv"})
+
+
+@api_bp.route("/export/incidents.json")
+def export_incidents_json_route():
+    json_data = exporter.export_incidents_json()
+    return Response(json_data, mimetype="application/json",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_incidents.json"})
+
+
+@api_bp.route("/export/fim.csv")
+def export_fim_csv_route():
+    csv_data = exporter.export_fim_csv()
+    return Response(csv_data, mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_fim_baseline.csv"})
+
+
+@api_bp.route("/export/fim.json")
+def export_fim_json_route():
+    json_data = exporter.export_fim_json()
+    return Response(json_data, mimetype="application/json",
+                    headers={"Content-Disposition": "attachment; filename=fileguardian_fim_baseline.json"})
+
+
+# ─── Performance & Benchmarks ─────────────────────────────────────────────────
+
+@api_bp.route("/performance")
+def performance():
+    perf  = monitor.get_perf_stats()
+    hist  = db.get_recent_perf(30)
+    return jsonify({"current": perf, "history": hist})
+
+
+@api_bp.route("/benchmark/run", methods=["POST"])
+def trigger_benchmark():
+    data = request.get_json(silent=True) or {}
+    count = _int(data.get("num_events"), "num_events", 100, 1, MAX_BENCHMARK)
+    result = benchmarking.run_benchmark(num_events=count)
+    return jsonify(result)
+
+
+# ─── Policy Rules & Configuration ─────────────────────────────────────────────
+
+@api_bp.route("/rules")
+def rules():
+    return jsonify(db.get_policy_rules())
+
+
+@api_bp.route("/rules/<rule_id>", methods=["PUT"])
+def update_rule(rule_id: str):
+    data      = request.get_json(silent=True) or {}
+    threshold = data.get("threshold")
+    enabled   = _int(data.get("enabled"), "enabled", 1, 0, 1)
+    if threshold is not None:
+        threshold = _int(threshold, "threshold", 10, 1, 100_000)
+    db.update_rule(rule_id, enabled, threshold)
+    refresh_rules_from_db()
+    db.add_policy_audit_log("RULE_UPDATE", rule_id, "", f"enabled={enabled}, threshold={threshold}")
+    return jsonify({"ok": True})
+
+
+@api_bp.route("/policy/config", methods=["GET"])
+def get_policy_config():
+    return jsonify(db.get_policy_config())
+
+
+@api_bp.route("/policy/config", methods=["POST"])
+def update_policy_config():
+    data = request.get_json(silent=True) or {}
+    user = str(data.get("user", "admin"))[:64]
+    allowed = {"repeated_access_threshold", "protected_files", "protected_extensions",
+               "approved_processes", "unauthorized_users"}
+    unknown = set(data) - allowed - {"user"}
+    if unknown:
+        raise BadRequest(f"unknown policy keys: {sorted(unknown)}")
+    for key, val in data.items():
+        if key == "user":
+            continue
+        if key == "repeated_access_threshold":
+            val = _int(val, key, 10, 1, 100_000)
+        elif not (isinstance(val, list) and all(isinstance(v, str) for v in val)):
+            raise BadRequest(f"'{key}' must be a list of strings")
+        db.set_policy_config(key, val, user=user)
+    refresh_rules_from_db()
+    return jsonify({"ok": True})
+
+
+@api_bp.route("/policy/audit", methods=["GET"])
+def get_policy_audit():
+    limit = _arg_int("limit", 50)
+    logs = db.get_policy_audit_logs(limit=limit)
+    return jsonify(logs)
+
+
+# ─── Settings ─────────────────────────────────────────────────────────────────
+
+@api_bp.route("/settings", methods=["GET"])
+def get_settings():
+    return jsonify({
+        "watch_dir":                 monitor.get_watch_dir() or config.DEFAULT_WATCH_DIR,
+        "repeated_access_threshold": config.REPEATED_ACCESS_THRESHOLD,
+        "protected_files":           config.PROTECTED_FILES,
+        "protected_extensions":      config.PROTECTED_EXTENSIONS,
+        "approved_processes":        config.APPROVED_PROCESSES,
+        "unauthorized_users":        config.UNAUTHORIZED_USERS,
+    })
+
+
+@api_bp.route("/settings", methods=["POST"])
+def update_settings():
+    data = request.get_json(silent=True) or {}
+    if "repeated_access_threshold" in data:
+        t = _int(data["repeated_access_threshold"], "repeated_access_threshold", 10, 1, 100_000)
+        config.REPEATED_ACCESS_THRESHOLD = t
+        db.set_policy_config("repeated_access_threshold", t)
+    if "protected_files" in data:
+        config.PROTECTED_FILES = data["protected_files"]
+        db.set_policy_config("protected_files", data["protected_files"])
+    if "protected_extensions" in data:
+        config.PROTECTED_EXTENSIONS = data["protected_extensions"]
+        db.set_policy_config("protected_extensions", data["protected_extensions"])
+    if "approved_processes" in data:
+        config.APPROVED_PROCESSES = data["approved_processes"]
+        db.set_policy_config("approved_processes", data["approved_processes"])
+    if "unauthorized_users" in data:
+        config.UNAUTHORIZED_USERS = data["unauthorized_users"]
+        db.set_policy_config("unauthorized_users", data["unauthorized_users"])
+    if "watch_dir" in data:
+        monitor.stop_monitoring()
+        monitor.start_monitoring(data["watch_dir"])
+    refresh_rules_from_db()
+    return jsonify({"ok": True})
+
+
+# ─── Monitored Files / Info ───────────────────────────────────────────────────
+
+@api_bp.route("/files")
+def monitored_files():
+    files = db.get_unique_files()
+    return jsonify(files)
+
+
+@api_bp.route("/file/info")
+def file_info():
+    path = _require_monitored_path(request.args.get("path", ""))
+    meta = permission_analyzer.analyze_file(path)
+    if meta is None:
+        return jsonify({"error": "file not accessible"}), 404
+    return jsonify(meta)
+
+
+@api_bp.route("/directory/scan")
+def directory_scan():
+    path = _require_monitored_path(request.args.get("path") or monitor.get_watch_dir())
+    results = permission_analyzer.directory_permissions_summary(path)
+    return jsonify(results)
+
+
+@api_bp.route("/monitor/start", methods=["POST"])
+def start_monitor():
+    data = request.get_json(silent=True) or {}
+    watch_dir = data.get("path", config.DEFAULT_WATCH_DIR)
+    try:
+        monitor.start_monitoring(watch_dir)
+        return jsonify({"ok": True, "watching": watch_dir})
+    except Exception as exc:
+        logger.error("monitor start failed: %s", exc)
+        return jsonify({"ok": False, "error": "could not start monitoring (see server log)"}), 500
+
+
+@api_bp.route("/monitor/stop", methods=["POST"])
+def stop_monitor():
+    monitor.stop_monitoring()
+    return jsonify({"ok": True})
+
+
+@api_bp.route("/monitor/status")
+def monitor_status():
+    obs = monitor._observer
+    return jsonify({
+        "running":   bool(obs and obs.is_alive()),
+        "watch_dir": monitor.get_watch_dir(),
+    })
+
+
+@api_bp.route("/env")
+def env_check():
+    import sys
+    scripts_dir = os.path.join(config.BASE_DIR, "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        from check_environment import run_all_checks
+        checks = run_all_checks()
+        return jsonify(checks)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@api_bp.route("/process/<int:pid>")
+def process_info(pid: int):
+    info = process_attribution.get_process_info(pid)
+    return jsonify(info)

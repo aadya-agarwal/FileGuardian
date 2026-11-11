@@ -1,0 +1,136 @@
+"""
+FileGuardian – Main Flask Application Entry Point
+"""
+import os
+import sys
+import logging
+import threading
+import time
+import signal
+
+# ─── Ensure project root is on path ──────────────────────────────────────────
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import config
+from database import db
+from core import monitor
+from core.policy_engine import refresh_rules_from_db
+
+# ─── Logging setup ────────────────────────────────────────────────────────────
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler(config.LOG_FILE, encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger("fileguardian")
+
+# ─── Flask app ────────────────────────────────────────────────────────────────
+from flask import Flask
+from routes.api   import api_bp
+from routes.pages import pages_bp
+
+app = Flask(__name__,
+            template_folder="templates",
+            static_folder="static")
+app.secret_key = config.SECRET_KEY
+app.config["TEMPLATES_AUTO_RELOAD"] = True
+
+@app.template_filter('datetimeformat')
+def datetimeformat(value):
+    try:
+        if value is None:
+            return "—"
+        return time.strftime("%H:%M:%S", time.localtime(float(value)))
+    except Exception:
+        return str(value)
+
+from core.security import init_security
+init_security(app)
+
+app.register_blueprint(api_bp)
+app.register_blueprint(pages_bp)
+
+
+# ─── Performance sampler ──────────────────────────────────────────────────────
+_perf_stop = threading.Event()
+
+def _perf_sampler():
+    import psutil
+    proc = psutil.Process(os.getpid())
+    while not _perf_stop.is_set():
+        try:
+            cpu  = psutil.cpu_percent(interval=None)
+            mem  = round(proc.memory_info().rss / 1_048_576, 2)
+            eps  = monitor.events_per_second()
+
+            t0   = time.time()
+            db.insert_perf_sample(cpu, mem, eps, round((time.time()-t0)*1000, 2))
+        except Exception as exc:
+            logger.debug("Perf sampler error: %s", exc)
+        _perf_stop.wait(config.PERF_SAMPLE_INTERVAL)
+
+_perf_thread = threading.Thread(target=_perf_sampler, daemon=True, name="perf-sampler")
+
+
+# ─── Startup ──────────────────────────────────────────────────────────────────
+def startup():
+    logger.info("=" * 60)
+    logger.info("  FileGuardian - File Access Monitoring System")
+    logger.info("=" * 60)
+
+    # Init DB
+    db.init_db()
+    refresh_rules_from_db()
+
+    # Create demo dir
+    os.makedirs(config.DEMO_DIR, exist_ok=True)
+
+    # Start file monitoring
+    monitor.start_monitoring(config.DEFAULT_WATCH_DIR)
+
+    # Start perf sampler
+    _perf_thread.start()
+
+    logger.info("Dashboard -> http://%s:%d", config.FLASK_HOST, config.FLASK_PORT)
+
+
+def shutdown():
+    _perf_stop.set()
+    monitor.stop_monitoring()
+
+
+# ─── Signal handling ──────────────────────────────────────────────────────────
+def _handle_signal(sig, frame):
+    logger.info("Received signal %s – shutting down …", sig)
+    shutdown()
+    sys.exit(0)
+
+try:
+    signal.signal(signal.SIGINT,  _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+except (ValueError, AttributeError):
+    pass
+
+
+# ─── Main ─────────────────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    startup()
+    try:
+        # Production WSGI server when available (pip install ".[prod]")
+        from waitress import serve
+        logger.info("Serving with waitress")
+        serve(app, host=config.FLASK_HOST, port=config.FLASK_PORT, threads=16,
+              channel_timeout=3600)  # long timeout: SSE streams stay open
+        sys.exit(0)
+    except ImportError:
+        logger.info("waitress not installed; using Flask development server")
+    app.run(
+        host=config.FLASK_HOST,
+        port=config.FLASK_PORT,
+        debug=config.FLASK_DEBUG,
+        threaded=True,
+        use_reloader=False,  # Prevent double startup
+    )

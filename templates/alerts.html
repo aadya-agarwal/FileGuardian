@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Alerts{% endblock %}
+{% block page_title %}🚨 Suspicious Access Alerts & Incident Triage{% endblock %}
+
+{% block content %}
+<div class="panel-header" style="background:var(--bg-panel); border-radius:8px; padding:14px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div style="display:flex; align-items:center; gap:12px;">
+    <span style="font-weight:600; font-size:1.1rem;">Security Violations</span>
+    <button class="btn-sm" id="btn-notify" style="background:var(--bg-card); color:var(--text); border:1px solid var(--border);" onclick="enableNotifications()">🔔 Enable Desktop Alerts</button>
+  </div>
+  <div style="display:flex; gap:10px;">
+    <a href="/api/export/alerts.csv" class="btn-sm" style="background:var(--accent);">Export Alerts CSV</a>
+    <a href="/api/export/alerts.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export Alerts JSON</a>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:20px;">
+  <div class="panel-body" style="padding:12px 20px; display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
+    <div>
+      <label style="font-size:0.85rem; color:var(--text-muted); margin-right:6px;">Severity:</label>
+      <select id="f-sev" class="form-input" style="padding:6px 10px; background:var(--bg-main); color:var(--text);" onchange="filterAlerts()">
+        <option value="">All Severities</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+        <option value="LOW">LOW</option>
+      </select>
+    </div>
+    <div>
+      <label style="font-size:0.85rem; color:var(--text-muted); margin-right:6px;">Triage Status:</label>
+      <select id="f-ack" class="form-input" style="padding:6px 10px; background:var(--bg-main); color:var(--text);" onchange="filterAlerts()">
+        <option value="">All Triage States</option>
+        <option value="UNACKNOWLEDGED">UNACKNOWLEDGED</option>
+        <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+        <option value="INVESTIGATING">INVESTIGATING</option>
+        <option value="RESOLVED">RESOLVED</option>
+      </select>
+    </div>
+    <div style="flex:1; min-width:200px;">
+      <input type="text" id="f-search" class="form-input" placeholder="Search by path, rule, or user…" style="width:100%; padding:6px 12px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;" oninput="filterAlerts()" />
+    </div>
+  </div>
+</div>
+
+<div id="alerts-container">
+  {% for ev in alerts %}
+  <div class="alert-card sev-{{ ev.severity.lower() }}" id="alert-card-{{ ev.id }}" style="margin-bottom:16px; padding:18px 20px; background:var(--bg-panel); border-left:5px solid {{ 'var(--red)' if ev.severity=='CRITICAL' else ('#f97316' if ev.severity=='HIGH' else 'var(--yellow)') }}; border-radius:6px;">
+    <div class="alert-card-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="badge badge-sev-{{ ev.severity.lower() }}">{{ ev.severity }}</span>
+        <span class="badge badge-op-{{ ev.operation.lower() }}">{{ ev.operation }}</span>
+        <span class="alert-rule mono" style="font-weight:600; color:var(--accent);">{{ ev.rule_id or 'SECURITY_POLICY' }}</span>
+        <span class="badge" id="ack-badge-{{ ev.id }}" style="background:{{ 'rgba(239,68,68,0.2)' if not ev.ack_status or ev.ack_status=='UNACKNOWLEDGED' else 'rgba(16,185,129,0.2)' }}; color:{{ 'var(--red)' if not ev.ack_status or ev.ack_status=='UNACKNOWLEDGED' else 'var(--green)' }};">
+          {{ ev.ack_status or 'UNACKNOWLEDGED' }}
+        </span>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="alert-ts mono" style="font-size:0.85rem; color:var(--text-muted);">{{ ev.timestamp|datetimeformat }}</span>
+        <div class="triage-btns" id="triage-btns-{{ ev.id }}">
+          {% if not ev.ack_status or ev.ack_status == 'UNACKNOWLEDGED' %}
+          <button class="btn-sm" style="background:var(--blue); font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'ACKNOWLEDGED')">Acknowledge</button>
+          <button class="btn-sm" style="background:#8b5cf6; font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'INVESTIGATING')">Investigate</button>
+          {% elif ev.ack_status == 'INVESTIGATING' %}
+          <button class="btn-sm" style="background:var(--green); font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'RESOLVED')">Resolve</button>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="alert-card-path mono" style="font-size:1rem; font-weight:600; margin-bottom:6px;">{{ ev.file_path }}</div>
+    <div class="alert-card-reason" style="color:var(--text); margin-bottom:12px; font-size:0.92rem;">{{ ev.reason or 'Suspicious behavior detected' }}</div>
+    <div class="alert-card-meta" style="font-size:0.82rem; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:16px;">
+      <span>Process: <strong class="mono">{{ ev.process_name or 'unattributed' }}</strong> (PID: {{ ev.pid or 'none' }})</span>
+      {% if ev.exe %}
+      <span>Exe: <strong class="mono">{{ ev.exe }}</strong></span>
+      {% endif %}
+      <span>User: <strong>{{ ev.username or 'unknown' }}</strong> (UID: {{ ev.uid if ev.uid is not none and ev.uid >= 0 else '?' }})</span>
+      <span>Perms: <code class="mono">{{ ev.permissions or '—' }} ({{ ev.perm_octal or '—' }})</code></span>
+      <span>Attribution: <span class="badge" style="background:var(--bg-card);">{{ ev.attribution_confidence or 'UNVERIFIED' }}</span></span>
+      {% if ev.sha256 %}
+      <span>Hash: <code class="mono">{{ ev.sha256[:12] }}…</code></span>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="empty">No suspicious events recorded.</div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function ackAlert(eventId, newStatus) {
+  fetch(`/api/alerts/${eventId}/ack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: newStatus, user: 'admin', notes: 'Triaged from dashboard' })
+  })
+  .then(r => r.json())
+  .then(res => {
+    if (res.ok) {
+      const badge = document.getElementById(`ack-badge-${eventId}`);
+      if (badge) {
+        badge.innerText = newStatus;
+        badge.style.background = 'rgba(16,185,129,0.2)';
+        badge.style.color = 'var(--green)';
+      }
+      const btns = document.getElementById(`triage-btns-${eventId}`);
+      if (btns) btns.innerHTML = `<span style="font-size:0.75rem; color:var(--text-muted);">Updated: ${newStatus}</span>`;
+    }
+  });
+}
+
+function filterAlerts() {
+  const sev = document.getElementById('f-sev').value.toUpperCase();
+  const ack = document.getElementById('f-ack').value.toUpperCase();
+  const q = document.getElementById('f-search').value.toLowerCase();
+
+  const cards = document.querySelectorAll('.alert-card');
+  cards.forEach(card => {
+    const text = card.innerText.toLowerCase();
+    const hasSev = !sev || card.className.toUpperCase().includes(sev);
+    const hasAck = !ack || text.includes(ack.toLowerCase());
+    const hasQ = !q || text.includes(q);
+
+    card.style.display = (hasSev && hasAck && hasQ) ? 'block' : 'none';
+  });
+}
+
+function enableNotifications() {
+  if (!('Notification' in window)) {
+    alert('Browser does not support desktop notifications');
+    return;
+  }
+  Notification.requestPermission().then(perm => {
+    if (perm === 'granted') {
+      alert('Desktop notifications enabled! FileGuardian will alert on critical security violations.');
+      document.getElementById('btn-notify').innerText = '🔔 Notifications Active';
+    }
+  });
+}
+</script>
+{% endblock %}

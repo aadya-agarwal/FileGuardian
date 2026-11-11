@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Security Incidents{% endblock %}
+{% block page_title %}🔍 Security Incident Timeline & Forensics{% endblock %}
+
+{% block content %}
+<div class="panel-header" style="background:var(--bg-panel); border-radius:8px; padding:16px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div style="display:flex; align-items:center; gap:12px;">
+    <span style="font-weight:600; font-size:1.1rem;">Active Incidents</span>
+    <span class="badge badge-danger">{{ incidents|length }} Recorded</span>
+  </div>
+  <div style="display:flex; gap:10px; align-items:center;">
+    <div class="dropdown">
+      <a href="/api/export/incidents.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
+      <a href="/api/export/incidents.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
+    </div>
+  </div>
+</div>
+
+<!-- Filters -->
+<div class="panel" style="margin-bottom:20px;">
+  <div class="panel-body" style="padding:12px 20px;">
+    <form method="GET" action="/incidents" style="display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
+      <div>
+        <label style="font-size:0.85rem; color:var(--text-muted); margin-right:6px;">Status:</label>
+        <select name="status" class="form-input" style="padding:6px 12px; background:var(--bg-main); color:var(--text);" onchange="this.form.submit()">
+          <option value="">All Statuses</option>
+          <option value="OPEN" {% if current_status=='OPEN' %}selected{% endif %}>OPEN</option>
+          <option value="INVESTIGATING" {% if current_status=='INVESTIGATING' %}selected{% endif %}>INVESTIGATING</option>
+          <option value="RESOLVED" {% if current_status=='RESOLVED' %}selected{% endif %}>RESOLVED</option>
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.85rem; color:var(--text-muted); margin-right:6px;">Severity:</label>
+        <select name="severity" class="form-input" style="padding:6px 12px; background:var(--bg-main); color:var(--text);" onchange="this.form.submit()">
+          <option value="">All Severities</option>
+          <option value="CRITICAL" {% if current_sev=='CRITICAL' %}selected{% endif %}>CRITICAL</option>
+          <option value="HIGH" {% if current_sev=='HIGH' %}selected{% endif %}>HIGH</option>
+          <option value="MEDIUM" {% if current_sev=='MEDIUM' %}selected{% endif %}>MEDIUM</option>
+          <option value="LOW" {% if current_sev=='LOW' %}selected{% endif %}>LOW</option>
+        </select>
+      </div>
+      <a href="/incidents" class="btn-sm" style="background:transparent; color:var(--text-muted); border:1px solid var(--border);">Reset Filters</a>
+    </form>
+  </div>
+</div>
+
+<!-- Incidents List -->
+<div class="panel">
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Incident ID</th>
+          <th>Severity</th>
+          <th>Title & Narrative</th>
+          <th>Target / Entity</th>
+          <th>Grouping Hypothesis</th>
+          <th>Correlated Events</th>
+          <th>Last Activity</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inc in incidents %}
+        <tr>
+          <td class="mono" style="font-weight:600; color:var(--accent);">{{ inc.incident_id }}</td>
+          <td>
+            <span class="badge badge-sev-{{ inc.severity.lower() }}">{{ inc.severity }}</span>
+          </td>
+          <td>
+            <div style="font-weight:600;">{{ inc.title }}</div>
+            <div style="font-size:0.8rem; color:var(--text-muted);">{{ inc.summary }}</div>
+          </td>
+          <td class="mono truncate" style="max-width:220px;" title="{{ inc.primary_entity }}">{{ inc.primary_entity }}</td>
+          <td>
+            <span class="badge" style="background:var(--bg-card); border:1px solid var(--border); color:var(--text-muted);">
+              {{ inc.grouping_criteria.replace('_', ' ') }}
+            </span>
+          </td>
+          <td><span class="badge badge-blue">{{ inc.event_count }} events</span></td>
+          <td class="mono">{{ inc.updated_at|datetimeformat }}</td>
+          <td>
+            <span class="badge badge-status-{{ inc.status.lower() }}">{{ inc.status }}</span>
+          </td>
+          <td>
+            <a href="/incident/{{ inc.incident_id }}" class="btn-sm" style="background:var(--accent);">Inspect →</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" class="empty">No security incidents matching filter criteria.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

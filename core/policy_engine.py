@@ -1,0 +1,271 @@
+"""
+FileGuardian 2.0 – Policy / Suspicious-Access Detection Engine
+Rule-based, transparent security evaluation.
+
+Each rule is a pure function (event dict) → (severity, reason, rule_id) or None.
+Rules and configurations are loaded from SQLite at startup and dynamically refreshed
+when configuration updates occur.
+"""
+import os
+import logging
+from typing import Optional, Tuple, Set
+
+import config
+from core.process_attribution import record_access
+
+logger = logging.getLogger(__name__)
+
+# Severity levels
+SEV_LOW      = "LOW"
+SEV_MEDIUM   = "MEDIUM"
+SEV_HIGH     = "HIGH"
+SEV_CRITICAL = "CRITICAL"
+
+
+# ─── Rule registry ───────────────────────────────────────────────────────────
+# Each rule declares its ID explicitly. (Previously the ID was parsed from the
+# docstring, so editing a docstring silently disabled the rule.)
+
+ALL_RULES: list = []   # list of (rule_id, function), evaluated in registration order
+
+
+def rule(rule_id: str):
+    def register(fn):
+        fn.rule_id = rule_id
+        ALL_RULES.append((rule_id, fn))
+        return fn
+    return register
+
+
+# ─── Helpers ──────────────────────────────────────────────────────────────────
+
+def _is_protected(path: str) -> bool:
+    """True if path is in the protected-files list."""
+    if not path:
+        return False
+    abs_path = os.path.abspath(path)
+    for p in config.PROTECTED_FILES:
+        if abs_path == os.path.abspath(p) or abs_path.startswith(os.path.abspath(p) + os.sep):
+            return True
+    return False
+
+
+def _has_sensitive_ext(path: str) -> bool:
+    if not path:
+        return False
+    _, ext = os.path.splitext(path)
+    return ext.lower() in config.PROTECTED_EXTENSIONS
+
+
+def _is_approved_process(process_name: str) -> bool:
+    if not config.APPROVED_PROCESSES:
+        return True   # empty list = all allowed
+    return process_name in config.APPROVED_PROCESSES
+
+
+def _is_authorized_user(username: str, path: str) -> bool:
+    if not config.UNAUTHORIZED_USERS:
+        return True
+    return username not in config.UNAUTHORIZED_USERS
+
+
+# ─── Individual Rules ─────────────────────────────────────────────────────────
+
+@rule("PROTECTED_DELETE")
+def rule_protected_delete(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """PROTECTED_DELETE: Protected file was deleted."""
+    if ev.get("operation") == "DELETE" and _is_protected(ev.get("file_path", "")):
+        return (SEV_CRITICAL,
+                f"Protected file deleted: {ev['file_path']}",
+                "PROTECTED_DELETE")
+    return None
+
+
+@rule("PROTECTED_MODIFY")
+def rule_protected_modify(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """PROTECTED_MODIFY: Unapproved process modified a protected file."""
+    op = ev.get("operation", "")
+    if op in ("MODIFY", "WRITE", "CREATE") and _is_protected(ev.get("file_path", "")):
+        proc = ev.get("process_name", "unknown")
+        if not _is_approved_process(proc):
+            return (SEV_HIGH,
+                    f"Unapproved process '{proc}' modified protected file: {ev['file_path']}",
+                    "PROTECTED_MODIFY")
+    return None
+
+
+@rule("REPEATED_ACCESS")
+def rule_repeated_access(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """REPEATED_ACCESS: Access rate exceeds configured threshold."""
+    path = ev.get("file_path", "")
+    inc  = ev.get("access_count", 1)
+    count = record_access(path, count=inc)
+    threshold = config.REPEATED_ACCESS_THRESHOLD
+    if count >= threshold:
+        return (SEV_MEDIUM,
+                f"Repeated access: {count} events in last 60s (threshold={threshold}): {path}",
+                "REPEATED_ACCESS")
+    return None
+
+
+@rule("PERM_CHANGE")
+def rule_perm_change(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """PERM_CHANGE: File permission/attribute changed."""
+    if ev.get("operation") in ("CHMOD", "ATTRIB", "MOVED_TO", "MOVED_FROM"):
+        return (SEV_MEDIUM,
+                f"Permission/attribute change detected on: {ev.get('file_path')}",
+                "PERM_CHANGE")
+    return None
+
+
+@rule("SENSITIVE_EXT")
+def rule_sensitive_extension(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """SENSITIVE_EXT: Access to file with sensitive extension."""
+    if _has_sensitive_ext(ev.get("file_path", "")):
+        return (SEV_HIGH,
+                f"Access to sensitive file type: {ev.get('file_path')}",
+                "SENSITIVE_EXT")
+    return None
+
+
+@rule("UNAUTHORIZED_USER")
+def rule_unauthorized_user(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """UNAUTHORIZED_USER: User not authorized accessed a protected file."""
+    path = ev.get("file_path", "")
+    user = ev.get("username", "unknown")
+    if _is_protected(path) and not _is_authorized_user(user, path):
+        return (SEV_HIGH,
+                f"Unauthorized user '{user}' accessed protected file: {path}",
+                "UNAUTHORIZED_USER")
+    return None
+
+
+@rule("FIM_HASH_MISMATCH")
+def rule_fim_hash_mismatch(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """FIM_HASH_MISMATCH: SHA-256 hash does not match approved baseline."""
+    if ev.get("fim_anomaly") == "HASH_MISMATCH":
+        prev = ev.get("prev_sha256") or ""
+        curr = ev.get("sha256") or ""
+        p_str = f" (baseline={prev[:10]}..., current={curr[:10]}...)" if prev and curr else ""
+        return (SEV_CRITICAL,
+                f"File integrity violation: Hash mismatch on {ev.get('file_path')}{p_str}",
+                "FIM_HASH_MISMATCH")
+    return None
+
+
+@rule("FIM_FILE_DELETED")
+def rule_fim_file_deleted(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """FIM_FILE_DELETED: Monitored baseline file was deleted."""
+    if ev.get("fim_anomaly") == "FILE_DELETED":
+        return (SEV_CRITICAL,
+                f"File integrity violation: Approved baseline file was deleted: {ev.get('file_path')}",
+                "FIM_FILE_DELETED")
+    return None
+
+
+@rule("FIM_METADATA_DRIFT")
+def rule_fim_metadata_drift(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """FIM_METADATA_DRIFT: Monitored file permissions or owner drifted from baseline."""
+    if ev.get("fim_anomaly") == "METADATA_DRIFT":
+        reason = ev.get("fim_reason") or f"Permission/ownership drift on {ev.get('file_path')}"
+        return (SEV_HIGH, reason, "FIM_METADATA_DRIFT")
+    return None
+
+
+@rule("PERMISSION_DRIFT")
+def rule_permission_drift(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """PERMISSION_DRIFT: Overly permissive or world-writable mode detected."""
+    if not config.POSIX_PERMISSIONS:
+        return None   # Windows reports a synthetic 0o666 for every writable file
+    octal = str(ev.get("perm_octal") or "")
+    try:
+        mode = int(octal, 8)
+    except ValueError:
+        return None
+    if mode & 0o002:   # "other" write bit set => world-writable
+        return (SEV_HIGH,
+                f"Overly permissive / world-writable permissions ({octal}) on: {ev.get('file_path')}",
+                "PERMISSION_DRIFT")
+    return None
+
+
+# Enabled state cache (refreshed from DB)
+_enabled_rules: Set[str] = {
+    "PROTECTED_DELETE", "PROTECTED_MODIFY", "REPEATED_ACCESS",
+    "PERM_CHANGE", "SENSITIVE_EXT", "UNAUTHORIZED_USER",
+    "FIM_HASH_MISMATCH", "FIM_FILE_DELETED", "FIM_METADATA_DRIFT",
+    "PERMISSION_DRIFT",
+}
+
+
+def refresh_rules_from_db():
+    """Reload which rules are enabled and their thresholds/settings from database."""
+    global _enabled_rules
+    try:
+        from database.db import get_policy_rules, get_policy_config
+        rows = get_policy_rules()
+        _enabled_rules = {r["rule_id"] for r in rows if r["enabled"]}
+        for r in rows:
+            if r["rule_id"] == "REPEATED_ACCESS" and r.get("threshold"):
+                config.REPEATED_ACCESS_THRESHOLD = int(r["threshold"])
+
+        # Also load dynamic policy configs
+        p_cfg = get_policy_config()
+        if "repeated_access_threshold" in p_cfg:
+            config.REPEATED_ACCESS_THRESHOLD = int(p_cfg["repeated_access_threshold"])
+        if "protected_files" in p_cfg and isinstance(p_cfg["protected_files"], list):
+            config.PROTECTED_FILES = p_cfg["protected_files"]
+        if "protected_extensions" in p_cfg and isinstance(p_cfg["protected_extensions"], list):
+            config.PROTECTED_EXTENSIONS = p_cfg["protected_extensions"]
+        if "approved_processes" in p_cfg and isinstance(p_cfg["approved_processes"], list):
+            config.APPROVED_PROCESSES = p_cfg["approved_processes"]
+        if "unauthorized_users" in p_cfg and isinstance(p_cfg["unauthorized_users"], list):
+            config.UNAUTHORIZED_USERS = p_cfg["unauthorized_users"]
+    except Exception as exc:
+        logger.warning("Could not refresh policy rules: %s", exc)
+
+
+# ─── Main Evaluate Function ───────────────────────────────────────────────────
+
+def evaluate_event(ev: dict) -> dict:
+    """
+    Evaluate all enabled rules against the event.
+    Returns the event dict enriched with status/severity/reason/rule_id.
+    """
+    ev.setdefault("status",   "NORMAL")
+    ev.setdefault("severity", "LOW")
+    ev.setdefault("reason",   None)
+    ev.setdefault("rule_id",  None)
+
+    highest_sev    = None
+    highest_reason = None
+    highest_rule   = None
+
+    sev_order = {SEV_LOW: 0, SEV_MEDIUM: 1, SEV_HIGH: 2, SEV_CRITICAL: 3}
+
+    for rule_id, rule_fn in ALL_RULES:
+        if rule_id not in _enabled_rules:
+            continue
+
+        try:
+            result = rule_fn(ev)
+        except Exception as exc:
+            logger.warning("Rule %s raised exception: %s", rule_id, exc)
+            continue
+
+        if result is None:
+            continue
+
+        sev, reason, r_id = result
+        if highest_sev is None or sev_order.get(sev, 0) > sev_order.get(highest_sev, 0):
+            highest_sev    = sev
+            highest_reason = reason
+            highest_rule   = r_id
+
+    if highest_sev is not None:
+        ev["status"]   = "SUSPICIOUS"
+        ev["severity"] = highest_sev
+        ev["reason"]   = highest_reason
+        ev["rule_id"]  = highest_rule
+
+    return ev

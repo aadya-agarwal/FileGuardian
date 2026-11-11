@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Monitored Files{% endblock %}
+{% block page_title %}📁 Monitored Files{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <span>Files observed during this session</span>
+    <button class="btn-sm" onclick="refreshFiles()">Refresh</button>
+  </div>
+  <div class="panel-body p0">
+    <table class="data-table" id="files-table">
+      <thead><tr>
+        <th>File Path</th>
+        <th>Type</th>
+        <th>Permissions</th>
+        <th>Octal</th>
+        <th>Owner</th>
+        <th>Group</th>
+        <th>Size</th>
+        <th>Details</th>
+      </tr></thead>
+      <tbody id="files-tbody">
+        {% for f in files %}
+        <tr>
+          <td class="truncate mono" title="{{ f.file_path }}">{{ f.file_path }}</td>
+          <td>{{ f.file_type or '—' }}</td>
+          <td class="mono perm">{{ f.permissions or '—' }}</td>
+          <td class="mono">{{ f.perm_octal or '—' }}</td>
+          <td>{{ f.owner or '—' }}</td>
+          <td>{{ f.grp or '—' }}</td>
+          <td>{{ f.file_size or '—' }}</td>
+          <td><a href="/file-detail?path={{ f.file_path|urlencode }}" class="btn-sm">View</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty">No file events recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">🔍 Live Permission Scan</div>
+  <div class="panel-body">
+    <div class="input-row">
+      <input type="text" id="scan-dir" placeholder="Directory to scan…" value="{{ '' }}" />
+      <button class="btn-primary" onclick="scanDir()">Scan</button>
+    </div>
+    <div id="scan-results"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function refreshFiles(){
+  fetch('/api/files').then(r=>r.json()).then(files=>{
+    const tb = document.getElementById('files-tbody');
+    if(!files.length){ tb.innerHTML='<tr><td colspan="8" class="empty">No events yet.</td></tr>'; return; }
+    tb.innerHTML = files.map(f=>`<tr>
+      <td class="truncate mono" title="${f.file_path}">${f.file_path}</td>
+      <td>${f.file_type||'—'}</td>
+      <td class="mono perm">${f.permissions||'—'}</td>
+      <td class="mono">${f.perm_octal||'—'}</td>
+      <td>${f.owner||'—'}</td>
+      <td>${f.grp||'—'}</td>
+      <td>${f.file_size||'—'}</td>
+      <td><a href="/file-detail?path=${encodeURIComponent(f.file_path)}" class="btn-sm">View</a></td>
+    </tr>`).join('');
+  });
+}
+
+function scanDir(){
+  const dir = document.getElementById('scan-dir').value.trim();
+  if(!dir) return;
+  const el = document.getElementById('scan-results');
+  el.innerHTML = '<div class="loading">Scanning…</div>';
+  fetch('/api/directory/scan?path='+encodeURIComponent(dir))
+    .then(r=>r.json()).then(files=>{
+      if(!files.length){ el.innerHTML='<div class="empty">No files found.</div>'; return; }
+      el.innerHTML = `<table class="data-table mt">
+        <thead><tr><th>Path</th><th>Type</th><th>Perm</th><th>Octal</th><th>Owner</th><th>Grp</th><th>UID</th><th>GID</th><th>Size</th></tr></thead>
+        <tbody>${files.map(f=>`<tr>
+          <td class="mono truncate">${f.path}</td>
+          <td>${f.file_type||'—'}</td>
+          <td class="mono perm">${f.full_perm||f.permissions||'—'}</td>
+          <td class="mono">${f.perm_octal||'—'}</td>
+          <td>${f.owner||'—'}</td>
+          <td>${f.group||'—'}</td>
+          <td class="mono">${f.uid}</td>
+          <td class="mono">${f.gid}</td>
+          <td>${f.file_size}</td>
+        </tr>`).join('')}</tbody>
+      </table>`;
+    }).catch(e=>{ el.innerHTML=`<div class="error">Error: ${e}</div>`; });
+}
+</script>
+{% endblock %}

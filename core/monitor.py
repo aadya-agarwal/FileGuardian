@@ -1,0 +1,451 @@
+"""
+FileGuardian 2.0 – Filesystem Monitor
+Uses watchdog (inotify on Linux) for real filesystem events,
+correlated with kernel telemetry when available, /proc file descriptor attribution,
+and cryptographic File Integrity Monitoring (FIM).
+
+On Linux with auditd active:
+AuditMonitor tails kernel audit records to capture exact PID, PPID, UID, and process comm/exe.
+Without auditd:
+Fallback uses /proc scanning for open descriptors and OS process tables (best-effort, non-fabricated).
+
+Pipeline (each stage on its own thread, so slow work never blocks inotify delivery):
+
+    watchdog thread --> bounded queue --> event worker --> correlator (dedup) --> pipeline
+    (filter, enqueue)                     (metadata,       (150 ms merge)         (hash + FIM, policy,
+                                           attribution)                            DB, incidents, SSE)
+"""
+import os
+import time
+import queue
+import logging
+import platform
+import threading
+from collections import deque
+from typing import Optional, Callable
+
+from watchdog.observers import Observer
+from watchdog.events import (
+    FileSystemEventHandler,
+    FileCreatedEvent, FileModifiedEvent, FileDeletedEvent,
+    FileMovedEvent, DirCreatedEvent, DirModifiedEvent,
+    DirDeletedEvent, DirMovedEvent,
+)
+
+import config
+from core import permission_analyzer, process_attribution, event_correlator, policy_engine, fim, incident_manager
+from core.audit_monitor import AuditMonitor
+from database import db
+
+logger = logging.getLogger(__name__)
+IS_LINUX = platform.system() == "Linux"
+
+# ─── Global State ─────────────────────────────────────────────────────────────
+_observer:        Optional[Observer]      = None
+_audit_monitor:   Optional[AuditMonitor]  = None
+_watch_dir:       str                     = ""
+_event_callbacks: list                    = []   # external listeners (SSE, CLI)
+_event_lock       = threading.Lock()
+
+# Raw events: watchdog thread -> bounded queue -> worker thread.
+# If the queue fills up, events are dropped AND counted (never silently lost).
+_raw_queue: "queue.Queue" = queue.Queue(maxsize=config.EVENT_QUEUE_SIZE)
+_worker: Optional[threading.Thread] = None
+_worker_stop = threading.Event()
+
+# Performance counters
+_EPS_WINDOW       = 5.0            # seconds used for the events/sec sliding window
+_perf_lock        = threading.Lock()
+_perf_event_times = deque()        # monotonic timestamps of recently processed events
+_perf_events_sec  = 0.0            # last computed value (kept for backwards compatibility)
+events_processed  = 0
+events_dropped    = 0
+
+
+# ─── Operation Mapping ────────────────────────────────────────────────────────
+
+def _op_from_event(ev_type: type) -> str:
+    mapping = {
+        FileCreatedEvent: "CREATE",
+        FileModifiedEvent: "MODIFY",
+        FileDeletedEvent: "DELETE",
+        FileMovedEvent: "RENAME",
+        DirCreatedEvent: "CREATE",
+        DirModifiedEvent: "MODIFY",
+        DirDeletedEvent: "DELETE",
+        DirMovedEvent: "RENAME",
+    }
+    return mapping.get(ev_type, "UNKNOWN")
+
+
+def _is_internal_path(abs_path: str) -> bool:
+    """FileGuardian's own database and log files must never generate events."""
+    if abs_path.endswith((".db", ".db-wal", ".db-shm", ".log")):
+        return True
+    for d in (config.DATA_DIR, config.LOG_DIR):
+        d = os.path.abspath(d)
+        if abs_path == d or abs_path.startswith(d + os.sep):
+            return True
+    return False
+
+
+# ─── Watchdog Handler ─────────────────────────────────────────────────────────
+
+class _FileGuardianHandler(FileSystemEventHandler):
+    """Runs on the watchdog thread: filter and enqueue only, never block."""
+
+    def on_any_event(self, watchdog_ev):
+        global events_dropped
+        if watchdog_ev.is_synthetic:
+            return
+        op = _op_from_event(type(watchdog_ev))
+        if op == "UNKNOWN":
+            return   # opened/closed notifications carry no change
+        path = getattr(watchdog_ev, "dest_path", None) or watchdog_ev.src_path
+        abs_path = os.path.abspath(path)
+        if _is_internal_path(abs_path):
+            return
+        try:
+            _raw_queue.put_nowait((time.time(), abs_path, op))
+        except queue.Full:
+            events_dropped += 1
+            if events_dropped % 1000 == 1:
+                logger.warning("Event queue full: %d events dropped so far", events_dropped)
+
+
+# ─── Stage 1: build + attribute (worker thread) ───────────────────────────────
+
+def _build_event(detected_at: float, abs_path: str, op: str) -> dict:
+    """Base event, OS metadata and best-effort process attribution."""
+    ev = {
+        "timestamp":    detected_at,
+        "file_path":    abs_path,
+        "operation":    op,
+        "pid":          None,
+        "process_name": "unattributed",
+        "exe":          None,
+        "cmdline":      None,
+        "username":     process_attribution.current_username(),
+        "uid":          process_attribution.current_uid(),
+        "ppid":         None,
+        "parent_name":  None,
+        "attribution_source":     "watchdog_unattributed",
+        "attribution_confidence": "UNVERIFIED",
+        "owner":        None,
+        "grp":          None,
+        "permissions":  None,
+        "perm_octal":   None,
+        "file_size":    None,
+        "file_type":    None,
+        "status":       "NORMAL",
+        "severity":     "LOW",
+        "reason":       None,
+        "rule_id":      None,
+        "source":       "watchdog",
+        "latency_ms":   None,
+        "sha256":       None,
+        "prev_sha256":  None,
+        "ack_status":   "UNACKNOWLEDGED",
+    }
+
+    if op != "DELETE":
+        meta = permission_analyzer.analyze_file(abs_path)
+        if meta:
+            ev.update({
+                "owner":       meta["owner"],
+                "grp":         meta["group"],
+                "permissions": meta["permissions"],
+                "perm_octal":  meta["perm_octal"],
+                "file_size":   meta["file_size"],
+                "file_type":   meta["file_type"],
+            })
+
+    # Attribute as early as possible: the writing process may exit at any moment.
+    _try_attribute_process(ev)
+    return ev
+
+
+def _worker_loop():
+    while not _worker_stop.is_set():
+        try:
+            item = _raw_queue.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        try:
+            event_correlator.submit(_build_event(*item), _on_correlated_event)
+        except Exception as exc:
+            logger.error("Event pipeline error for %s: %s", item[1], exc)
+        finally:
+            _raw_queue.task_done()
+
+
+def _ensure_worker():
+    global _worker
+    if _worker_stop.is_set() and _worker is not None:
+        _worker.join(timeout=1.0)   # let a stopping worker finish exiting first
+    _worker_stop.clear()
+    if _worker is not None and _worker.is_alive():
+        return
+    _worker = threading.Thread(target=_worker_loop, daemon=True, name="event-worker")
+    _worker.start()
+
+
+def _try_attribute_process(ev: dict):
+    """
+    Look up PID / process details for filesystem event.
+    On Linux, checks /proc open file descriptors.
+    Distinguishes verified active process attribution from unverified watchdog events.
+    """
+    path = ev["file_path"]
+
+    if IS_LINUX:
+        pid = _linux_find_pid_for_file(path)
+    elif config.WINDOWS_HANDLE_SCAN:
+        pid = _windows_find_pid_for_file(path)
+    else:
+        pid = None   # see config.WINDOWS_HANDLE_SCAN: too slow to run per event
+
+    if pid:
+        info = process_attribution.get_process_info(pid, source="proc_fd", confidence="MEDIUM (/proc fd match)")
+    else:
+        info = process_attribution.get_process_info(None, source="watchdog_unattributed", confidence="UNVERIFIED")
+
+    ev.update({
+        "pid":                    info["pid"],
+        "process_name":           info["process_name"],
+        "exe":                    info.get("exe"),
+        "cmdline":                info["cmdline"],
+        "username":               info["username"],
+        "uid":                    info["uid"],
+        "ppid":                   info.get("ppid"),
+        "parent_name":            info.get("parent_name"),
+        "attribution_source":     info.get("attribution_source"),
+        "attribution_confidence": info.get("attribution_confidence"),
+    })
+
+
+def _linux_find_pid_for_file(path: str) -> Optional[int]:
+    """Scan /proc/*/fd to find process with matching path open."""
+    own_pid = os.getpid()
+    try:
+        for pid_dir in os.listdir("/proc"):
+            if not pid_dir.isdigit() or int(pid_dir) == own_pid:
+                continue
+            fd_dir = f"/proc/{pid_dir}/fd"
+            try:
+                for fd in os.listdir(fd_dir):
+                    try:
+                        if os.readlink(f"{fd_dir}/{fd}") == path:
+                            return int(pid_dir)
+                    except (OSError, ValueError):
+                        continue
+            except (PermissionError, FileNotFoundError, ProcessLookupError):
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _windows_find_pid_for_file(path: str) -> Optional[int]:
+    import psutil
+    own_pid = os.getpid()
+    try:
+        target = os.path.normcase(os.path.abspath(path))
+        for proc in psutil.process_iter(["pid", "open_files"]):
+            try:
+                if proc.info["pid"] == own_pid:
+                    continue
+                for of in proc.info.get("open_files") or []:
+                    if os.path.normcase(os.path.abspath(of.path)) == target:
+                        return proc.info["pid"]
+            except (psutil.AccessDenied, psutil.NoSuchProcess):
+                continue
+    except Exception:
+        pass
+    return None
+
+
+# ─── Auditd Callback ──────────────────────────────────────────────────────────
+
+def _on_audit_event(audit_ev: dict):
+    """Called by AuditMonitor when a Linux kernel audit event occurs."""
+    audit_ev["attribution_source"] = "kernel_auditd"
+    audit_ev["attribution_confidence"] = "VERIFIED (auditd)"
+    event_correlator.submit(audit_ev, _on_correlated_event)
+
+
+# ─── Stage 2: integrity enrichment (after dedup) ──────────────────────────────
+
+def _enrich_integrity(ev: dict) -> None:
+    """
+    SHA-256 + FIM baseline comparison. Runs once per merged event instead of once
+    per raw inotify event, and skips hashing very large files on every change
+    (a full FIM scan still covers them).
+    """
+    abs_path = ev["file_path"]
+    op = ev.get("operation")
+    if op != "DELETE" and os.path.isfile(abs_path):
+        if (ev.get("file_size") or 0) <= config.HASH_MAX_BYTES:
+            ev["sha256"] = fim.calculate_sha256(abs_path)
+
+    fim_anomaly = fim.check_file_against_baseline(abs_path, operation=op)
+    if fim_anomaly and fim_anomaly.get("status") in ("HASH_MISMATCH", "FILE_DELETED", "METADATA_DRIFT"):
+        ev["fim_anomaly"] = fim_anomaly["status"]
+        ev["prev_sha256"] = fim_anomaly.get("previous_hash")
+        if fim_anomaly.get("current_hash"):
+            ev["sha256"] = fim_anomaly["current_hash"]
+        ev["fim_reason"] = fim_anomaly.get("reason")
+
+
+# ─── Event Pipeline ───────────────────────────────────────────────────────────
+
+def _on_correlated_event(ev: dict):
+    """Called after dedup window: integrity check, policy, save, incidents, broadcast."""
+    global _perf_events_sec, events_processed
+
+    if str(ev.get("source", "")).startswith("watchdog") and ev.get("file_path"):
+        try:
+            _enrich_integrity(ev)
+        except Exception as exc:
+            logger.warning("Integrity check failed for %s: %s", ev.get("file_path"), exc)
+
+    # Policy evaluation
+    policy_engine.evaluate_event(ev)
+
+    # Detection latency: OS event -> evaluated (includes the dedup window)
+    ev["latency_ms"] = round((time.time() - ev.get("timestamp", time.time())) * 1000, 2)
+
+    row_id = db.insert_event(ev)
+    ev["id"] = row_id
+
+    # Automatic Security Incident Grouping
+    if ev.get("status") == "SUSPICIOUS":
+        try:
+            inc_id = incident_manager.process_event_for_incidents(ev)
+            if inc_id:
+                ev["incident_id"] = inc_id
+        except Exception as exc:
+            logger.debug("Incident grouping error: %s", exc)
+
+    with _perf_lock:
+        events_processed += 1
+        _perf_event_times.append(time.monotonic())
+    _perf_events_sec = events_per_second()
+
+    # Broadcast to listeners (SSE, CLI)
+    with _event_lock:
+        callbacks = list(_event_callbacks)
+    for cb in callbacks:
+        try:
+            cb(ev)
+        except Exception as exc:
+            logger.debug("Event callback error: %s", exc)
+
+    suspicious = ev.get("status") == "SUSPICIOUS"
+    logger.log(
+        logging.WARNING if suspicious else logging.INFO,
+        "[%s] %s %s pid=%s user=%s perm=%s",
+        ev.get("status", "NORMAL"), ev.get("operation", "?"), ev.get("file_path", "?"),
+        ev.get("pid"), ev.get("username"), ev.get("permissions")
+    )
+
+
+def add_event_callback(cb: Callable[[dict], None]):
+    with _event_lock:
+        _event_callbacks.append(cb)
+
+
+def remove_event_callback(cb: Callable[[dict], None]):
+    with _event_lock:
+        try:
+            _event_callbacks.remove(cb)
+        except ValueError:
+            pass
+
+
+# ─── Start / Stop ─────────────────────────────────────────────────────────────
+
+def start_monitoring(watch_dir: str = None):
+    """Start (or retarget) the watchdog and auditd monitors on watch_dir."""
+    global _observer, _audit_monitor, _watch_dir
+    new_dir = os.path.abspath(os.path.expanduser(watch_dir or config.DEFAULT_WATCH_DIR))
+
+    os.makedirs(new_dir, exist_ok=True)
+    db.add_monitored_path(new_dir)
+    policy_engine.refresh_rules_from_db()
+    _ensure_worker()
+
+    if _observer and _observer.is_alive():
+        if new_dir != _watch_dir:
+            # Previously only the name changed while the observer kept watching the
+            # old directory. Re-schedule the watch on the live observer instead.
+            _observer.unschedule_all()
+            _observer.schedule(_FileGuardianHandler(), new_dir, recursive=config.WATCH_RECURSIVE)
+            logger.info("FileGuardian watch moved %s -> %s", _watch_dir, new_dir)
+    else:
+        _observer = Observer()
+        _observer.schedule(_FileGuardianHandler(), new_dir, recursive=config.WATCH_RECURSIVE)
+        _observer.start()
+        logger.info("FileGuardian watchdog started -> %s", new_dir)
+    _watch_dir = new_dir
+
+    if IS_LINUX and (not _audit_monitor or not _audit_monitor.running):
+        _audit_monitor = AuditMonitor()
+        _audit_monitor.start(_on_audit_event)
+
+
+def drain(timeout: float = 5.0) -> bool:
+    """Wait until queued raw events are processed and emitted. True if fully drained."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _raw_queue.unfinished_tasks == 0 and event_correlator.pending_count() == 0:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def stop_monitoring():
+    global _observer, _audit_monitor
+    if _audit_monitor:
+        _audit_monitor.stop()
+        _audit_monitor = None
+
+    if _observer and _observer.is_alive():
+        _observer.stop()
+        _observer.join(timeout=5)
+        drain(timeout=3.0)          # finish what was already captured
+        event_correlator.flush_all()
+        logger.info("FileGuardian monitoring stopped.")
+    _observer = None
+    _worker_stop.set()
+
+
+def is_running() -> bool:
+    return bool(_observer and _observer.is_alive())
+
+
+def get_watch_dir() -> str:
+    return _watch_dir
+
+
+def events_per_second() -> float:
+    """Events processed per second over the last few seconds (decays to 0 when idle)."""
+    now = time.monotonic()
+    with _perf_lock:
+        while _perf_event_times and _perf_event_times[0] < now - _EPS_WINDOW:
+            _perf_event_times.popleft()
+        return round(len(_perf_event_times) / _EPS_WINDOW, 2)
+
+
+def get_perf_stats() -> dict:
+    import psutil
+    proc = psutil.Process(os.getpid())
+    return {
+        "cpu_pct":        psutil.cpu_percent(interval=None),
+        "mem_mb":         round(proc.memory_info().rss / 1_048_576, 2),
+        "events_sec":     events_per_second(),
+        "events_total":   events_processed,
+        "events_dropped": events_dropped,
+        "queue_depth":    _raw_queue.qsize(),
+        "watch_dir":      _watch_dir,
+    }

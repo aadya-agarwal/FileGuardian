@@ -1,0 +1,165 @@
+"""
+FileGuardian 2.0 – Incident Correlation & Timeline Engine
+Groups correlated security alerts into evidenced incidents without inventing causal links.
+Maintains clear separation between raw observed facts and inferred correlation hypotheses.
+"""
+import os
+import time
+import secrets
+import logging
+from typing import Optional, Dict, Any
+
+import config
+from database import db
+
+logger = logging.getLogger(__name__)
+
+# Process names that carry no identity and must never be used to group incidents
+_UNATTRIBUTED = {"", "unknown", "unattributed", "exited", "access-denied", None}
+
+
+def _generate_incident_id() -> str:
+    now = time.time()
+    t_str = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    msec = int((now % 1) * 1000)
+    # Random suffix: two incidents created in the same millisecond must not collide
+    return f"INC-{t_str}-{msec:03d}-{secrets.token_hex(4)}"
+
+
+def process_event_for_incidents(ev: dict) -> Optional[str]:
+    """
+    Evaluate if a suspicious event should be added to an existing incident
+    or create a new incident based on strict evidentiary criteria:
+    - Same file under attack within correlation window
+    - FIM integrity violations (automatic high-priority incident)
+    - Repeated-access bursts
+    - Multiple unauthorized actions by same process/user
+    """
+    if ev.get("status") != "SUSPICIOUS":
+        return None
+
+    event_id = ev.get("id")
+    if not event_id:
+        return None
+
+    path = ev.get("file_path", "")
+    rule_id = ev.get("rule_id", "UNKNOWN")
+    severity = ev.get("severity", "MEDIUM")
+    process_name = ev.get("process_name", "unknown")
+    username = ev.get("username", "unknown")
+    now = ev.get("timestamp", time.time())
+
+    window = config.INCIDENT_CORRELATION_WINDOW
+    matched_inc_id = None
+
+    # Criteria 1: an open incident about the same targeted file
+    for inc in db.get_incidents(status="OPEN", limit=50):
+        if (now - inc["updated_at"]) <= window and inc["primary_entity"] == path:
+            matched_inc_id = inc["incident_id"]
+            break
+
+    # Criteria 2: the same (attributed) process already caused another open incident
+    if not matched_inc_id and process_name not in _UNATTRIBUTED:
+        matched_inc_id = db.find_open_incident_for_process(process_name, since=now - window)
+
+    if matched_inc_id:
+        # Link to existing incident
+        db.link_event_to_incident(matched_inc_id, event_id)
+        # Escalate severity if incoming event is higher
+        sev_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+        inc_detail = db.get_incident_detail(matched_inc_id)
+        if inc_detail:
+            cur_sev = inc_detail.get("severity", "LOW")
+            if sev_rank.get(severity, 0) > sev_rank.get(cur_sev, 0):
+                with db.get_write_db() as conn:
+                    conn.execute("UPDATE incidents SET severity=? WHERE incident_id=?", (severity, matched_inc_id))
+        logger.info("Correlated event #%s into incident %s (Target: %s)", event_id, matched_inc_id, path)
+        return matched_inc_id
+
+    # Create new incident based on policy trigger
+    grouping_criteria = "single_anomaly"
+    if rule_id.startswith("FIM_"):
+        title = f"Integrity Breach Detected: {os.path.basename(path) or path}"
+        grouping_criteria = "file_integrity_violation"
+        summary = f"Cryptographic baseline anomaly ({rule_id}) detected on {path}."
+    elif rule_id == "REPEATED_ACCESS":
+        title = f"Excessive Access Burst: {os.path.basename(path) or path}"
+        grouping_criteria = "repeated_access_threshold"
+        summary = f"Rapid burst of access exceeding configured threshold on {path}."
+    elif rule_id == "SENSITIVE_EXT":
+        title = f"Sensitive Credential Access: {os.path.basename(path) or path}"
+        grouping_criteria = "sensitive_file_access"
+        summary = f"Access to sensitive file type ({path}) by user {username}."
+    elif rule_id in ("PROTECTED_DELETE", "PROTECTED_MODIFY"):
+        title = f"Protected Resource Violation: {os.path.basename(path) or path}"
+        grouping_criteria = "protected_resource_policy"
+        summary = f"Violation of protected path policy ({rule_id}) on {path}."
+    else:
+        title = f"Security Policy Alert: {rule_id}"
+        grouping_criteria = "security_rule_trigger"
+        summary = f"Event triggered policy rule {rule_id} on {path}."
+
+    inc_id = _generate_incident_id()
+    new_inc = {
+        "incident_id": inc_id,
+        "title": title,
+        "severity": severity,
+        "status": "OPEN",
+        "created_at": now,
+        "updated_at": now,
+        "primary_entity": path if path else process_name,
+        "grouping_criteria": grouping_criteria,
+        "event_count": 1,
+        "summary": summary,
+    }
+    db.create_incident(new_inc)
+    db.link_event_to_incident(inc_id, event_id)
+    logger.info("Created incident %s for event #%s (Rule: %s)", inc_id, event_id, rule_id)
+    return inc_id
+
+
+def get_incident_timeline(incident_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Retrieve incident detail with chronological timeline and clear distinction
+    between observed facts and correlation inference.
+    """
+    detail = db.get_incident_detail(incident_id)
+    if not detail:
+        return None
+
+    # Enrich events with observed fact breakdown
+    timeline = []
+    for ev in detail.get("events", []):
+        timeline.append({
+            "event_id": ev["id"],
+            "timestamp": ev["timestamp"],
+            "formatted_time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ev["timestamp"])),
+            "operation": ev["operation"],
+            "file_path": ev["file_path"],
+            "status": ev["status"],
+            "severity": ev["severity"],
+            "rule_id": ev["rule_id"],
+            "reason": ev["reason"],
+            # Observed facts
+            "observed_facts": {
+                "pid": ev["pid"],
+                "process_name": ev["process_name"],
+                "exe": ev["exe"],
+                "username": ev["username"],
+                "uid": ev["uid"],
+                "permissions": ev["permissions"],
+                "perm_octal": ev["perm_octal"],
+                "file_size": ev["file_size"],
+                "attribution_source": ev["attribution_source"],
+                "attribution_confidence": ev["attribution_confidence"],
+                "sha256": ev.get("sha256"),
+            },
+            # Correlation inference
+            "inferred_relationship": {
+                "grouping_basis": detail["grouping_criteria"],
+                "incident_severity": detail["severity"],
+            }
+        })
+
+    detail["timeline"] = timeline
+    return detail

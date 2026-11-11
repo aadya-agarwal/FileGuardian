@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}🛡 System Overview & File Security 2.0{% endblock %}
+
+{% block content %}
+<!-- Quick Action & Export Bar -->
+<div style="background:var(--bg-panel); border-radius:8px; padding:12px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div style="display:flex; align-items:center; gap:8px;">
+    <span style="font-weight:600;">Monitored Root:</span>
+    <code class="mono" style="background:var(--bg-card); padding:4px 8px; border-radius:4px; font-size:0.85rem;">{{ watch_dir }}</code>
+  </div>
+  <div style="display:flex; gap:8px;">
+    <a href="/fim" class="btn-sm" style="background:var(--green); font-weight:600;">🔐 FIM Verification</a>
+    <a href="/incidents" class="btn-sm" style="background:var(--blue); font-weight:600;">🔍 Incidents</a>
+    <a href="/api/export/events.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
+    <a href="/api/export/events.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
+  </div>
+</div>
+
+<!-- Stat cards -->
+<div class="stats-grid">
+  <div class="stat-card card-blue">
+    <div class="stat-icon">📂</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-total">{{ stats.total }}</div>
+      <div class="stat-label">Total Events Recorded</div>
+    </div>
+  </div>
+  <div class="stat-card card-green">
+    <div class="stat-icon">✅</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-normal">{{ stats.normal }}</div>
+      <div class="stat-label">Normal Operations</div>
+    </div>
+  </div>
+  <div class="stat-card card-red">
+    <div class="stat-icon">🚨</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-suspicious">{{ stats.suspicious }}</div>
+      <div class="stat-label">Security Alerts</div>
+    </div>
+  </div>
+  <div class="stat-card card-purple">
+    <div class="stat-icon">🔐</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-fim">{{ fim_count }}</div>
+      <div class="stat-label">FIM Baseline Files</div>
+    </div>
+  </div>
+  <div class="stat-card card-orange">
+    <div class="stat-icon">🔍</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-incidents">{{ incidents|length }}</div>
+      <div class="stat-label">Open Incidents</div>
+    </div>
+  </div>
+  <div class="stat-card card-teal">
+    <div class="stat-icon">⚡</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-eps">{{ perf.events_sec }}</div>
+      <div class="stat-label">Throughput (Ev/sec)</div>
+    </div>
+  </div>
+  <div class="stat-card card-indigo">
+    <div class="stat-icon">🖥</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-cpu">{{ perf.cpu_pct }}%</div>
+      <div class="stat-label">CPU Utilization</div>
+    </div>
+  </div>
+  <div class="stat-card card-cyan">
+    <div class="stat-icon">💾</div>
+    <div class="stat-body">
+      <div class="stat-value" id="stat-mem">{{ perf.mem_mb }} MB</div>
+      <div class="stat-label">Process Memory RSS</div>
+    </div>
+  </div>
+</div>
+
+<!-- Active Incidents Banner if open -->
+{% if incidents %}
+<div class="panel" style="margin-bottom:20px; border-left:4px solid var(--red);">
+  <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+    <span>🚨 Active Security Incidents Requiring Investigation</span>
+    <a href="/incidents" class="btn-sm" style="background:var(--accent);">View All Incidents →</a>
+  </div>
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Incident ID</th><th>Severity</th><th>Title</th><th>Target</th><th>Events</th><th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inc in incidents %}
+        <tr>
+          <td class="mono font-bold" style="color:var(--accent);">{{ inc.incident_id }}</td>
+          <td><span class="badge badge-sev-{{ inc.severity.lower() }}">{{ inc.severity }}</span></td>
+          <td><strong>{{ inc.title }}</strong></td>
+          <td class="mono truncate" style="max-width:220px;" title="{{ inc.primary_entity }}">{{ inc.primary_entity }}</td>
+          <td><span class="badge badge-blue">{{ inc.event_count }} events</span></td>
+          <td><a href="/incident/{{ inc.incident_id }}" class="btn-sm" style="background:var(--accent);">Inspect Incident →</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="two-col">
+  <!-- Recent Activity -->
+  <div class="panel">
+    <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>⚡ Live Event Activity</span>
+      <a href="/live" class="btn-sm">Live Stream →</a>
+    </div>
+    <div class="panel-body p0" id="recent-events">
+      <table class="data-table">
+        <thead><tr>
+          <th>Time</th><th>File / Directory</th><th>Operation</th><th>Process</th><th>User</th><th>Status</th>
+        </tr></thead>
+        <tbody id="recent-tbody">
+          {% for ev in recent %}
+          <tr class="{{ 'row-suspicious' if ev.status and ev.status.upper()=='SUSPICIOUS' else '' }}">
+            <td class="mono">{{ ev.timestamp|datetimeformat }}</td>
+            <td class="truncate" title="{{ ev.file_path }}">{{ ev.file_path.split('/')[-1] if '/' in ev.file_path else ev.file_path.split('\\')[-1] }}</td>
+            <td><span class="badge badge-op-{{ ev.operation.lower() if ev.operation else 'unknown' }}">{{ ev.operation }}</span></td>
+            <td class="mono">{{ ev.process_name or 'unattributed' }} (PID: {{ ev.pid or 'none' }})</td>
+            <td>{{ ev.username or '—' }} (UID: {{ ev.uid if ev.uid is not none and ev.uid >= 0 else '?' }})</td>
+            <td><span class="badge badge-{{ ev.status.lower() if ev.status else 'normal' }}">{{ ev.status }}</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="empty">No events recorded yet. Perform file operations in monitored directory to see activity.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Suspicious Alerts -->
+  <div class="panel">
+    <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>🚨 Recent Security Alerts</span>
+      <a href="/alerts" class="btn-sm">All Alerts →</a>
+    </div>
+    <div class="panel-body" id="alert-panel" style="padding:16px;">
+      {% for ev in alerts %}
+      <div class="alert-item sev-{{ ev.severity.lower() if ev.severity else 'high' }}" style="margin-bottom:12px; padding:12px; background:var(--bg-main); border-radius:6px; border-left:4px solid {{ 'var(--red)' if ev.severity=='CRITICAL' else ('#f97316' if ev.severity=='HIGH' else 'var(--yellow)') }};">
+        <div class="alert-header" style="display:flex; justify-content:space-between; margin-bottom:6px;">
+          <div style="display:flex; gap:6px;">
+            <span class="badge badge-sev-{{ ev.severity.lower() if ev.severity else 'high' }}">{{ ev.severity or 'HIGH' }}</span>
+            <span class="badge badge-op-{{ ev.operation.lower() if ev.operation else 'unknown' }}">{{ ev.operation }}</span>
+            <span class="mono" style="font-size:0.8rem; color:var(--accent);">{{ ev.rule_id }}</span>
+          </div>
+          <span class="alert-time mono" style="font-size:0.8rem; color:var(--text-muted);">{{ ev.timestamp|datetimeformat }}</span>
+        </div>
+        <div class="alert-file mono truncate" style="font-weight:600; font-size:0.9rem;" title="{{ ev.file_path }}">{{ ev.file_path }}</div>
+        <div class="alert-reason" style="font-size:0.85rem; color:var(--text); margin-top:4px;">{{ ev.reason or 'Policy Rule Violation' }}</div>
+        <div class="alert-meta" style="font-size:0.78rem; color:var(--text-muted); margin-top:6px;">
+          Attribution: {{ ev.attribution_confidence or 'UNVERIFIED' }} · Proc: {{ ev.process_name or 'unattributed' }} (PID: {{ ev.pid or 'none' }}) · User: {{ ev.username or '?' }}
+        </div>
+      </div>
+      {% else %}
+      <div class="empty">No suspicious violations detected. System normal.</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<!-- Engine Status Info -->
+<div class="panel" style="margin-top:20px;">
+  <div class="panel-header">⚙ Linux System Security Architecture Status</div>
+  <div class="panel-body info-grid">
+    <div><strong>Monitored Path:</strong> <code id="dash-watchdir">{{ watch_dir }}</code></div>
+    <div><strong>OS Platform:</strong> <code id="platform-info">Linux Ubuntu 24.04 WSL2</code></div>
+    <div><strong>Filesystem Engine:</strong> <code>watchdog (inotify) + SHA-256 FIM Engine</code></div>
+    <div><strong>Storage Engine:</strong> <code>SQLite 3 (WAL Mode + Thread Mutex Serialization)</code></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Auto-refresh stats every 3s
+function refreshStats() {
+  fetch('/api/stats').then(r=>r.json()).then(d=>{
+    document.getElementById('stat-total').textContent      = d.total;
+    document.getElementById('stat-normal').textContent     = d.normal;
+    document.getElementById('stat-suspicious').textContent = d.suspicious;
+    if (document.getElementById('stat-fim')) document.getElementById('stat-fim').textContent = d.fim_baseline_count || 0;
+    if (document.getElementById('stat-incidents')) document.getElementById('stat-incidents').textContent = d.open_incidents_count || 0;
+    document.getElementById('stat-eps').textContent        = d.events_sec;
+    document.getElementById('stat-cpu').textContent        = d.cpu_pct + '%';
+    document.getElementById('stat-mem').textContent        = d.mem_mb + ' MB';
+  }).catch(()=>{});
+}
+setInterval(refreshStats, 3000);
+
+fetch('/api/env').then(r=>r.json()).then(checks=>{
+  const os = checks.find(c=>c.name==='Operating System');
+  if(os) document.getElementById('platform-info').textContent = os.version;
+}).catch(()=>{});
+</script>
+{% endblock %}

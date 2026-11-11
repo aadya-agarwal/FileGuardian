@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}File Integrity Monitoring{% endblock %}
+{% block page_title %}🔐 File Integrity Monitoring (FIM) & SHA-256 Baselines{% endblock %}
+
+{% block content %}
+<!-- FIM Control Bar -->
+<div class="panel" style="margin-bottom:20px;">
+  <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <span>🛡 Baseline Management & Verification</span>
+    <div style="display:flex; gap:10px;">
+      <button class="btn-sm" style="background:var(--green); font-weight:600;" onclick="triggerFimScan()">⚡ Run Integrity Scan Now</button>
+      <a href="/api/export/fim.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
+      <a href="/api/export/fim.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
+    </div>
+  </div>
+  <div class="panel-body">
+    <form id="fim-init-form" onsubmit="initBaseline(event)" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+      <div style="flex:1; min-width:280px;">
+        <input type="text" id="fim-path-input" class="form-input" placeholder="Path to protect (e.g. {{ watch_dir }})" value="{{ watch_dir }}" style="width:100%; padding:8px 12px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;" required />
+      </div>
+      <label style="display:flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;">
+        <input type="checkbox" id="fim-recursive-input" checked /> Recursive Scan
+      </label>
+      <button type="submit" class="btn-sm" style="background:var(--blue); padding:8px 16px;">+ Add / Update Baseline</button>
+    </form>
+    <div id="scan-status-alert" style="display:none; margin-top:14px; padding:10px 14px; border-radius:4px; font-size:0.9rem;"></div>
+  </div>
+</div>
+
+<!-- Active Baseline Table -->
+<div class="panel" style="margin-bottom:24px;">
+  <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+    <span>📋 Approved Cryptographic Baselines ({{ baseline|length }} monitored)</span>
+  </div>
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>File Path</th>
+          <th>Approved SHA-256 Hash</th>
+          <th>Perms</th>
+          <th>Owner / Group</th>
+          <th>Size</th>
+          <th>Baseline Recorded</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in baseline %}
+        <tr>
+          <td class="mono truncate" style="max-width:280px;" title="{{ b.file_path }}">{{ b.file_path }}</td>
+          <td class="mono" style="font-size:0.8rem; color:var(--accent);" title="{{ b.sha256 }}">{{ b.sha256[:16] }}…{{ b.sha256[-8:] }}</td>
+          <td class="mono">{{ b.perm_octal or '—' }}</td>
+          <td>{{ b.owner or '—' }}:{{ b.grp or '—' }}</td>
+          <td>{{ b.file_size }} B</td>
+          <td class="mono">{{ b.updated_at|datetimeformat }}</td>
+          <td>
+            <button class="btn-sm" style="background:var(--red); padding:3px 8px; font-size:0.75rem;" onclick="removeBaseline('{{ b.file_path }}')">Remove</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" class="empty">No baseline entries created yet. Use the form above to initialize your trusted SHA-256 baseline.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Recent FIM Scans History -->
+<div class="panel">
+  <div class="panel-header">
+    <span>📊 Recent Integrity Scan Reports</span>
+  </div>
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Scan ID</th>
+          <th>Timestamp</th>
+          <th>Status</th>
+          <th>Total Files</th>
+          <th>Mismatches</th>
+          <th>Missing Files</th>
+          <th>Metadata Drift</th>
+          <th>Summary</th>
+        </tr>
+      </thead>
+      <tbody id="scans-tbody">
+        {% for s in scans %}
+        <tr class="{{ 'row-suspicious' if s.status=='VIOLATIONS_FOUND' else '' }}">
+          <td class="mono">#{{ s.id }}</td>
+          <td class="mono">{{ s.timestamp|datetimeformat }}</td>
+          <td>
+            <span class="badge {{ 'badge-danger' if s.status=='VIOLATIONS_FOUND' else 'badge-success' }}">{{ s.status }}</span>
+          </td>
+          <td>{{ s.total_files }}</td>
+          <td style="font-weight:600; color:{{ 'var(--red)' if s.mismatches > 0 else 'var(--text)' }};">{{ s.mismatches }}</td>
+          <td style="font-weight:600; color:{{ 'var(--red)' if s.missing_files > 0 else 'var(--text)' }};">{{ s.missing_files }}</td>
+          <td>{{ s.metadata_drifts }}</td>
+          <td style="font-size:0.82rem; color:var(--text-muted);">{{ s.summary }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="empty">No integrity scans logged yet. Click "Run Integrity Scan Now" to verify.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function initBaseline(e) {
+  e.preventDefault();
+  const path = document.getElementById('fim-path-input').value;
+  const recursive = document.getElementById('fim-recursive-input').checked;
+  const alertBox = document.getElementById('scan-status-alert');
+
+  alertBox.style.display = 'block';
+  alertBox.style.background = 'rgba(59, 130, 246, 0.15)';
+  alertBox.style.color = 'var(--text)';
+  alertBox.innerText = 'Calculating SHA-256 cryptographic hashes for ' + path + '…';
+
+  fetch('/api/fim/baseline/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: path, recursive: recursive, user: 'admin' })
+  })
+  .then(r => r.json())
+  .then(res => {
+    if (res.success) {
+      alertBox.style.background = 'rgba(16, 185, 129, 0.15)';
+      alertBox.innerText = `Baseline updated: ${res.files_processed} files recorded successfully.`;
+      setTimeout(() => location.reload(), 1200);
+    } else {
+      alertBox.style.background = 'rgba(239, 68, 68, 0.15)';
+      alertBox.innerText = 'Error: ' + (res.error || 'Failed to update baseline');
+    }
+  })
+  .catch(err => {
+    alertBox.style.background = 'rgba(239, 68, 68, 0.15)';
+    alertBox.innerText = 'Error: ' + err;
+  });
+}
+
+function removeBaseline(path) {
+  if (!confirm('Remove ' + path + ' from monitored baseline?')) return;
+  fetch('/api/fim/baseline', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: path, user: 'admin' })
+  })
+  .then(r => r.json())
+  .then(() => location.reload());
+}
+
+function triggerFimScan() {
+  const alertBox = document.getElementById('scan-status-alert');
+  alertBox.style.display = 'block';
+  alertBox.style.background = 'rgba(59, 130, 246, 0.15)';
+  alertBox.innerText = 'Running cryptographic verification across all baseline files…';
+
+  fetch('/api/fim/scan', { method: 'POST' })
+  .then(r => r.json())
+  .then(res => {
+    if (res.status === 'CLEAN') {
+      alertBox.style.background = 'rgba(16, 185, 129, 0.15)';
+      alertBox.innerText = `Scan Complete: 100% integrity match across ${res.total_files} files!`;
+    } else {
+      alertBox.style.background = 'rgba(239, 68, 68, 0.15)';
+      alertBox.innerText = `Violations Detected! ${res.mismatches} hash mismatches, ${res.missing_files} missing files.`;
+    }
+    setTimeout(() => location.reload(), 2000);
+  });
+}
+</script>
+{% endblock %}

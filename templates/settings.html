@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}Settings & Policies{% endblock %}
+{% block page_title %}⚙ Policy Engine Configuration & Audit Trail{% endblock %}
+
+{% block content %}
+<div class="two-col">
+  <!-- Policy settings -->
+  <div class="panel">
+    <div class="panel-header">🛡 Configurable Security Policies</div>
+    <div class="panel-body">
+      <label class="field-label">Monitored Root Directory</label>
+      <div class="input-row">
+        <input type="text" id="s-watchdir" class="form-input" value="{{ config.DEFAULT_WATCH_DIR }}" style="flex:1; padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
+        <button class="btn-primary" onclick="applyWatchDir()">Apply</button>
+      </div>
+
+      <label class="field-label mt" style="margin-top:12px; display:block;">Repeated Access Threshold (events / 60 seconds)</label>
+      <div class="input-row">
+        <input type="number" id="s-threshold" class="form-input" value="{{ config.REPEATED_ACCESS_THRESHOLD }}" min="1" max="1000" style="padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
+        <button class="btn-primary" onclick="applyThreshold()">Update Threshold</button>
+      </div>
+
+      <label class="field-label mt" style="margin-top:12px; display:block;">Protected File Extensions (comma separated)</label>
+      <div class="input-row">
+        <input type="text" id="s-exts" class="form-input" value="{{ config.PROTECTED_EXTENSIONS|join(',') }}" style="flex:1; padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
+        <button class="btn-primary" onclick="applyExts()">Save</button>
+      </div>
+
+      <label class="field-label mt" style="margin-top:12px; display:block;">Unauthorized Users Blocklist (comma separated)</label>
+      <div class="input-row">
+        <input type="text" id="s-users" class="form-input" value="{{ config.UNAUTHORIZED_USERS|join(',') }}" placeholder="e.g. guest, hacker, intruder" style="flex:1; padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
+        <button class="btn-primary" onclick="applyUsers()">Save</button>
+      </div>
+
+      <div id="settings-msg" class="msg hidden" style="margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- Policy rules toggles -->
+  <div class="panel">
+    <div class="panel-header">🛡 Security Detection Rules</div>
+    <div class="panel-body" style="max-height:450px; overflow-y:auto;">
+      {% for rule in rules %}
+      <div class="rule-item" style="padding:10px 0; border-bottom:1px solid var(--border);">
+        <div class="rule-header" style="display:flex; justify-content:space-between; align-items:center;">
+          <strong class="mono" style="color:var(--accent);">{{ rule.rule_id }}</strong>
+          <label class="switch">
+            <input type="checkbox" id="rule-{{ rule.rule_id }}"
+              {% if rule.enabled %}checked{% endif %}
+              onchange="toggleRule('{{ rule.rule_id }}', this.checked)"/>
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="rule-desc" style="font-size:0.83rem; color:var(--text-muted); margin-top:4px;">{{ rule.description }}</div>
+        {% if rule.threshold is not none %}
+        <div class="input-row mt-sm" style="margin-top:6px; display:flex; align-items:center; gap:8px;">
+          <label style="font-size:0.8rem; color:var(--text-muted);">Threshold:</label>
+          <input type="number" class="small-input" id="thr-{{ rule.rule_id }}" value="{{ rule.threshold }}" min="1" style="width:70px; padding:3px 6px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:3px;"/>
+          <button class="btn-xs" style="padding:4px 8px; font-size:0.75rem;" onclick="updateThreshold('{{ rule.rule_id }}')">Set</button>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<!-- Policy Audit Trail Table -->
+<div class="panel" style="margin-top:20px;">
+  <div class="panel-header">📜 Policy Configuration Change Audit Trail</div>
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Action</th>
+          <th>Admin User</th>
+          <th>Target / Parameter</th>
+          <th>Old Value</th>
+          <th>New Value</th>
+          <th>Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in audit_logs %}
+        <tr>
+          <td class="mono">{{ a.timestamp|datetimeformat }}</td>
+          <td><span class="badge badge-blue">{{ a.action }}</span></td>
+          <td><strong>{{ a.user }}</strong></td>
+          <td class="mono">{{ a.target }}</td>
+          <td class="mono truncate" style="max-width:140px;">{{ a.old_value or '—' }}</td>
+          <td class="mono truncate" style="max-width:140px; color:var(--green);">{{ a.new_value }}</td>
+          <td style="font-size:0.82rem; color:var(--text-muted);">{{ a.reason or 'Administrative update' }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" class="empty">No configuration audit logs recorded yet. Changes will be logged here.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Environment check & Monitor control -->
+<div class="two-col" style="margin-top:20px;">
+  <div class="panel">
+    <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>🔍 Linux Host Capabilities</span>
+      <button class="btn-sm" onclick="checkEnv()">Recheck</button>
+    </div>
+    <div class="panel-body" id="env-panel">Loading capability audit…</div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">⚙ Monitor Engine Control</div>
+    <div class="panel-body">
+      <div class="btn-row" style="display:flex; gap:10px; align-items:center;">
+        <button class="btn-primary" onclick="startMonitor()">▶ Start Monitor</button>
+        <button class="btn-danger"  onclick="stopMonitor()">■ Stop Monitor</button>
+        <span id="monitor-ctrl-msg" class="msg ml"></span>
+      </div>
+      <div class="mt" id="monitor-status-panel" style="margin-top:14px; font-size:0.9rem;">
+        Status: <span id="m-status-text" style="font-weight:600;">—</span>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function showMsg(id, text, ok){
+  const el=document.getElementById(id);
+  el.textContent=text; el.className='msg '+(ok?'msg-ok':'msg-err');
+  el.style.display = 'block';
+  setTimeout(()=>el.style.display = 'none', 3000);
+}
+
+function applyWatchDir(){
+  const dir=document.getElementById('s-watchdir').value.trim();
+  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({watch_dir:dir})})
+    .then(r=>r.json()).then(d=>showMsg('settings-msg','Watch directory updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+}
+function applyThreshold(){
+  const t=parseInt(document.getElementById('s-threshold').value);
+  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repeated_access_threshold:t})})
+    .then(r=>r.json()).then(d=>showMsg('settings-msg','Threshold updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+}
+function applyExts(){
+  const exts=document.getElementById('s-exts').value.split(',').map(s=>s.trim()).filter(Boolean);
+  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({protected_extensions:exts})})
+    .then(r=>r.json()).then(d=>showMsg('settings-msg','Extensions updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+}
+function applyUsers(){
+  const users=document.getElementById('s-users').value.split(',').map(s=>s.trim()).filter(Boolean);
+  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unauthorized_users:users})})
+    .then(r=>r.json()).then(d=>showMsg('settings-msg','Users blocklist updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+}
+
+function toggleRule(ruleId, enabled){
+  fetch('/api/rules/'+ruleId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:enabled?1:0})});
+}
+function updateThreshold(ruleId){
+  const val=parseInt(document.getElementById('thr-'+ruleId).value);
+  fetch('/api/rules/'+ruleId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:1,threshold:val})})
+    .then(()=>alert('Threshold updated for '+ruleId));
+}
+
+function checkEnv(){
+  fetch('/api/env').then(r=>r.json()).then(checks=>{
+    document.getElementById('env-panel').innerHTML=checks.map(c=>`
+      <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border); font-size:0.85rem;">
+        <span>${c.name}</span>
+        <span class="badge ${c.ok?'badge-success':'badge-danger'}">${c.ok?'AVAILABLE':(c.optional?'UNAVAILABLE (OPTIONAL)':'NOT INSTALLED')}</span>
+      </div>`).join('');
+  });
+}
+checkEnv();
+
+function startMonitor(){
+  fetch('/api/monitor/start',{method:'POST'}).then(r=>r.json()).then(d=>{
+    document.getElementById('monitor-ctrl-msg').textContent=d.ok?'Monitor running':'Failed: '+d.error;
+    updateMonitorStatus();
+  });
+}
+function stopMonitor(){
+  fetch('/api/monitor/stop',{method:'POST'}).then(r=>r.json()).then(d=>{
+    document.getElementById('monitor-ctrl-msg').textContent='Monitor stopped';
+    updateMonitorStatus();
+  });
+}
+function updateMonitorStatus(){
+  fetch('/api/monitor/status').then(r=>r.json()).then(d=>{
+    document.getElementById('m-status-text').textContent=d.running?'RUNNING ('+d.watch_dir+')':'STOPPED';
+  });
+}
+updateMonitorStatus();
+</script>
+{% endblock %}

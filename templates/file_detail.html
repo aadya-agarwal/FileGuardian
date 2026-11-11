@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}File Detail{% endblock %}
+{% block page_title %}🔍 File Detail{% endblock %}
+
+{% block content %}
+{% if not path %}
+<div class="panel">
+  <div class="panel-body">
+    <div class="input-row">
+      <input type="text" id="path-input" placeholder="Enter absolute file path…" style="flex:1" />
+      <button class="btn-primary" onclick="loadFile()">Inspect</button>
+    </div>
+  </div>
+</div>
+{% else %}
+
+{% if meta %}
+<div class="panel">
+  <div class="panel-header">📄 {{ path }}</div>
+  <div class="panel-body">
+    <div class="meta-grid">
+      <div class="meta-item"><span class="meta-label">Full Permissions</span><code class="perm mono">{{ meta.full_perm }}</code></div>
+      <div class="meta-item"><span class="meta-label">Octal</span><code class="mono">{{ meta.perm_octal }}</code></div>
+      <div class="meta-item"><span class="meta-label">Owner</span><code>{{ meta.owner }}</code></div>
+      <div class="meta-item"><span class="meta-label">Group</span><code>{{ meta.group }}</code></div>
+      <div class="meta-item"><span class="meta-label">UID</span><code>{{ meta.uid }}</code></div>
+      <div class="meta-item"><span class="meta-label">GID</span><code>{{ meta.gid }}</code></div>
+      <div class="meta-item"><span class="meta-label">File Type</span><code>{{ meta.file_type }}</code></div>
+      <div class="meta-item"><span class="meta-label">Size (bytes)</span><code>{{ meta.file_size }}</code></div>
+      <div class="meta-item"><span class="meta-label">Modified</span><code>{{ meta.mtime_iso }}</code></div>
+      <div class="meta-item"><span class="meta-label">Accessed</span><code>{{ meta.atime_iso }}</code></div>
+      <div class="meta-item"><span class="meta-label">Raw mode</span><code>{{ meta.raw_mode }}</code></div>
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="panel">
+  <div class="panel-body"><div class="error">File not accessible or does not exist: <code>{{ path }}</code></div></div>
+</div>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-header">📋 Access History (last 50 events)</div>
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead><tr><th>Time</th><th>Operation</th><th>PID</th><th>Process</th><th>User</th><th>Status</th><th>Reason</th></tr></thead>
+      <tbody>
+        {% for ev in events %}
+        <tr class="{{ 'row-suspicious' if ev.status=='SUSPICIOUS' else '' }}">
+          <td class="mono">{{ ev.timestamp|int }}</td>
+          <td><span class="badge badge-op-{{ ev.operation.lower() }}">{{ ev.operation }}</span></td>
+          <td class="mono">{{ ev.pid or '—' }}</td>
+          <td class="mono">{{ ev.process_name or '—' }}</td>
+          <td>{{ ev.username or '—' }}</td>
+          <td><span class="badge badge-{{ ev.status.lower() }}">{{ ev.status }}</span></td>
+          <td>{{ ev.reason or '' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty">No access history for this file.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+function loadFile(){
+  const p = document.getElementById('path-input').value.trim();
+  if(p) window.location = '/file-detail?path='+encodeURIComponent(p);
+}
+</script>
+{% endblock %}

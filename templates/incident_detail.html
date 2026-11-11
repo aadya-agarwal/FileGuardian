@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Incident {{ incident.incident_id }}{% endblock %}
+{% block page_title %}🔍 Incident Forensics: {{ incident.incident_id }}{% endblock %}
+
+{% block content %}
+<div style="margin-bottom:20px; display:flex; justify-content:space-between; align-items:center;">
+  <a href="/incidents" class="btn-sm" style="background:var(--bg-card); color:var(--text); border:1px solid var(--border);">← Back to Incidents</a>
+  <div style="display:flex; gap:8px;">
+    <button class="btn-sm" style="background:var(--blue);" onclick="updateStatus('INVESTIGATING')">Mark Investigating</button>
+    <button class="btn-sm" style="background:var(--green);" onclick="updateStatus('RESOLVED')">Mark Resolved</button>
+    <button class="btn-sm" style="background:var(--red);" onclick="updateStatus('OPEN')">Reopen</button>
+  </div>
+</div>
+
+<!-- Incident Summary Panel -->
+<div class="panel" style="margin-bottom:24px;">
+  <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+    <div>
+      <span class="badge badge-sev-{{ incident.severity.lower() }}">{{ incident.severity }}</span>
+      <span style="font-size:1.15rem; font-weight:700; margin-left:8px;">{{ incident.title }}</span>
+    </div>
+    <span class="badge badge-status-{{ incident.status.lower() }}" id="incident-status-badge">{{ incident.status }}</span>
+  </div>
+  <div class="panel-body">
+    <p style="color:var(--text-muted); margin-bottom:16px;">{{ incident.summary }}</p>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; font-size:0.9rem;">
+      <div><strong>Primary Target:</strong> <span class="mono">{{ incident.primary_entity }}</span></div>
+      <div><strong>Grouping Hypothesis:</strong> <span class="badge" style="background:var(--bg-card);">{{ incident.grouping_criteria }}</span></div>
+      <div><strong>Event Count:</strong> <span>{{ incident.event_count }} correlated events</span></div>
+      <div><strong>Incident Timeline Span:</strong> <span class="mono">{{ incident.created_at|datetimeformat }} → {{ incident.updated_at|datetimeformat }}</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- Incident Forensics Notice -->
+<div style="background:rgba(59, 130, 246, 0.1); border-left:4px solid var(--blue); padding:12px 16px; border-radius:4px; margin-bottom:24px; font-size:0.88rem; color:var(--text);">
+  <strong>🛡 Evidentiary Rigor Guarantee:</strong> Observed facts (cryptographic hashes, filesystem stat, and verified OS telemetry) are recorded exactly as captured. Grouping hypotheses represent correlation heuristics and are explicitly distinguished below.
+</div>
+
+<!-- Chronological Event Timeline -->
+<div class="panel">
+  <div class="panel-header">
+    <span>📜 Chronological Event Sequence & Observed Telemetry</span>
+  </div>
+  <div class="panel-body p0">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Event #</th>
+          <th>Timestamp</th>
+          <th>Operation</th>
+          <th>File Path</th>
+          <th>Observed Evidence (Facts)</th>
+          <th>Attribution Confidence</th>
+          <th>Violated Policy</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in incident.timeline %}
+        <tr class="{{ 'row-suspicious' if item.status=='SUSPICIOUS' else '' }}">
+          <td class="mono">#{{ item.event_id }}</td>
+          <td class="mono" style="white-space:nowrap;">{{ item.formatted_time }}</td>
+          <td><span class="badge badge-op-{{ item.operation.lower() }}">{{ item.operation }}</span></td>
+          <td class="mono truncate" style="max-width:240px;" title="{{ item.file_path }}">{{ item.file_path }}</td>
+          <td style="font-size:0.82rem; line-height:1.4;">
+            <div><strong>Process:</strong> <span class="mono">{{ item.observed_facts.process_name or 'unattributed' }} (PID: {{ item.observed_facts.pid or 'none' }})</span></div>
+            {% if item.observed_facts.exe %}
+            <div><strong>Exe:</strong> <span class="mono">{{ item.observed_facts.exe }}</span></div>
+            {% endif %}
+            <div><strong>User:</strong> {{ item.observed_facts.username }} (UID: {{ item.observed_facts.uid }})</div>
+            <div><strong>Perms:</strong> <span class="mono">{{ item.observed_facts.permissions }} ({{ item.observed_facts.perm_octal }})</span></div>
+            {% if item.observed_facts.sha256 %}
+            <div><strong>SHA-256:</strong> <span class="mono" style="font-size:0.75rem;">{{ item.observed_facts.sha256[:16] }}…</span></div>
+            {% endif %}
+          </td>
+          <td>
+            <span class="badge" style="background:var(--bg-card); font-size:0.78rem;">
+              {{ item.observed_facts.attribution_confidence or 'UNVERIFIED' }}
+            </span>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">
+              Src: {{ item.observed_facts.attribution_source }}
+            </div>
+          </td>
+          <td>
+            <span class="badge badge-sev-{{ item.severity.lower() }}">{{ item.rule_id or 'NORMAL' }}</span>
+            <div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">{{ item.reason }}</div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function updateStatus(status) {
+  fetch('/api/incidents/{{ incident.incident_id }}/status', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: status })
+  })
+  .then(r => r.json())
+  .then(data => {
+    if (data.ok) {
+      document.getElementById('incident-status-badge').innerText = status;
+      location.reload();
+    } else {
+      alert('Failed to update status');
+    }
+  })
+  .catch(e => alert('Error updating status: ' + e));
+}
+</script>
+{% endblock %}

@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Live Activity{% endblock %}
+{% block page_title %}⚡ Live Activity Feed{% endblock %}
+
+{% block content %}
+<div class="live-controls">
+  <div class="watch-dir-display">
+    <strong>Monitoring:</strong> <code id="ld-watchdir">{{ watch_dir }}</code>
+  </div>
+  <div class="filter-bar">
+    <select id="filter-status" onchange="applyFilter()">
+      <option value="">All Status</option>
+      <option value="NORMAL">Normal</option>
+      <option value="SUSPICIOUS">Suspicious</option>
+    </select>
+    <select id="filter-op" onchange="applyFilter()">
+      <option value="">All Operations</option>
+      <option value="CREATE">Create</option>
+      <option value="MODIFY">Modify</option>
+      <option value="DELETE">Delete</option>
+      <option value="RENAME">Rename</option>
+    </select>
+    <button class="btn-clear" onclick="clearTable()">Clear</button>
+    <label class="toggle-label">
+      <input type="checkbox" id="auto-scroll" checked> Auto-scroll
+    </label>
+  </div>
+</div>
+
+<div class="live-counter">
+  <span>Events shown: <strong id="live-count">0</strong></span>
+  <span>Suspicious: <strong id="live-sus-count" class="text-red">0</strong></span>
+  <span class="sse-status" id="sse-status">Connecting…</span>
+</div>
+
+<div class="panel">
+  <div class="panel-body p0">
+    <table class="data-table live-table" id="live-table">
+      <thead><tr>
+        <th>Timestamp</th>
+        <th>File</th>
+        <th>Operation</th>
+        <th>PID</th>
+        <th>Process</th>
+        <th>User</th>
+        <th>UID</th>
+        <th>Permissions</th>
+        <th>Owner</th>
+        <th>Status</th>
+        <th>Reason</th>
+      </tr></thead>
+      <tbody id="live-tbody"></tbody>
+    </table>
+    <div id="live-empty" class="empty" style="display:none">Waiting for file system events…</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let totalCount = 0, susCount = 0;
+let filterStatus = '', filterOp = '';
+
+const tbody   = document.getElementById('live-tbody');
+const empty   = document.getElementById('live-empty');
+const cntEl   = document.getElementById('live-count');
+const susCntEl= document.getElementById('live-sus-count');
+const sseEl   = document.getElementById('sse-status');
+const autoScr = document.getElementById('auto-scroll');
+
+function applyFilter(){
+  filterStatus = document.getElementById('filter-status').value;
+  filterOp     = document.getElementById('filter-op').value;
+}
+function clearTable(){
+  tbody.innerHTML = '';
+  totalCount = susCount = 0;
+  updateCounters();
+  empty.style.display = 'block';
+}
+function updateCounters(){
+  cntEl.textContent    = totalCount;
+  susCntEl.textContent = susCount;
+}
+
+function ts(epoch){ return new Date(epoch*1000).toLocaleTimeString(); }
+
+function addRow(ev){
+  if(filterStatus && ev.status !== filterStatus) return;
+  if(filterOp     && ev.operation !== filterOp)  return;
+
+  totalCount++;
+  if(ev.status === 'SUSPICIOUS') susCount++;
+  updateCounters();
+
+  empty.style.display = 'none';
+
+  const fname = (ev.file_path||'').replace(/.*[/\\]/, '');
+  const tr = document.createElement('tr');
+  if(ev.status==='SUSPICIOUS') tr.classList.add('row-suspicious','new-suspicious');
+  else                          tr.classList.add('row-new');
+
+  tr.innerHTML = `
+    <td class="mono">${ts(ev.timestamp)}</td>
+    <td class="truncate" title="${ev.file_path||''}">${fname}</td>
+    <td><span class="badge badge-op-${(ev.operation||'').toLowerCase()}">${ev.operation||'?'}</span></td>
+    <td class="mono">${ev.pid||'—'}</td>
+    <td class="mono">${ev.process_name||'—'}</td>
+    <td>${ev.username||'—'}</td>
+    <td class="mono">${ev.uid>=0?ev.uid:'—'}</td>
+    <td class="mono perm">${ev.permissions||'—'}</td>
+    <td>${ev.owner||'—'}</td>
+    <td><span class="badge badge-${(ev.status||'normal').toLowerCase()}">${ev.status||'?'}</span></td>
+    <td class="reason-cell">${ev.reason||''}</td>
+  `;
+  tbody.prepend(tr);
+  setTimeout(()=>tr.classList.remove('row-new','new-suspicious'), 1500);
+
+  // Keep max 500 rows
+  const rows = tbody.querySelectorAll('tr');
+  if(rows.length > 500) rows[rows.length-1].remove();
+
+  if(autoScr.checked) window.scrollTo(0,0);
+}
+
+// Fast 1s polling to avoid persistent connection thread locks on dev servers
+let lastEventId = 0;
+
+function pollEvents(){
+  fetch('/api/events?limit=50')
+    .then(r=>r.json())
+    .then(evs=>{
+      sseEl.textContent='● Live (1s poll)';
+      sseEl.className='sse-status sse-connected';
+      // Render newest first if new
+      evs.reverse().forEach(ev=>{
+        if(!ev.id || ev.id > lastEventId){
+          if(ev.id && ev.id > lastEventId) lastEventId = ev.id;
+          addRow(ev);
+        }
+      });
+    })
+    .catch(()=>{
+      sseEl.textContent='⚠ Reconnecting…';
+      sseEl.className='sse-status sse-error';
+    });
+}
+
+// Initial load + interval
+pollEvents();
+setInterval(pollEvents, 1000);
+
+</script>
+{% endblock %}
