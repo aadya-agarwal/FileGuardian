@@ -7,6 +7,9 @@
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)
 ![Docker](https://img.shields.io/badge/docker-ready-2496ED)
 
+### **[▶ Live demo: fileguardian-demo.onrender.com](https://fileguardian-demo.onrender.com)**
+<sub>Read-only public instance running the self-playing scenario below. Free hosting: if nobody has visited recently, the first load can take up to a minute while the server wakes up.</sub>
+
 ![FileGuardian demo: live events, alerts, an integrity-breach incident and the FIM baseline](docs/demo.gif)
 
 <sub>Everything in this recording is real: a scripted scenario performs file operations in a sandbox folder and FileGuardian detects them live (tampered config file, private key dropped, burst of writes, world-writable script, protected file deleted).</sub>
@@ -29,7 +32,9 @@ The demo mode makes the dashboard read-only and runs the scripted scenario from 
 docker build -t fileguardian . && docker run --rm -p 127.0.0.1:5000:5000 -e FILEGUARDIAN_DEMO_MODE=1 fileguardian
 ```
 
-Without Docker: `FILEGUARDIAN_DEMO_MODE=1 python app.py`. A [Render](https://render.com) blueprint ([`render.yaml`](render.yaml)) deploys the same demo as a public site.
+Without Docker: `FILEGUARDIAN_DEMO_MODE=1 python app.py`. The [live demo](https://fileguardian-demo.onrender.com) is this same mode, deployed on [Render](https://render.com) from the blueprint in [`render.yaml`](render.yaml) and redeployed automatically on every push to `main`.
+
+In demo mode the dashboard is **read-only**: it is one shared public instance with no login, so visitors can see every page, alert, incident and export, but cannot stop monitoring, change rules or point the app at other paths. Running FileGuardian locally gives full control.
 
 ---
 
