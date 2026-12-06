@@ -36,7 +36,10 @@ jobs:
           FILEGUARDIAN_DATA_DIR: ${{ runner.temp }}/fg/data
           FILEGUARDIAN_LOG_DIR: ${{ runner.temp }}/fg/logs
           FILEGUARDIAN_WATCH_DIR: ${{ runner.temp }}/fg/watch
-        run: python tests/test_v2_regression.py | tee regression.txt && grep -q "Total Passed: 17 / 17" regression.txt
+        # Block scalar: a plain scalar containing ": " is invalid YAML and made GitHub reject the whole file
+        run: |
+          python tests/test_v2_regression.py | tee regression.txt
+          grep -q "Total Passed: 17 / 17" regression.txt
       - name: Database stress test
         env:
           FILEGUARDIAN_DATA_DIR: ${{ runner.temp }}/fg/data
