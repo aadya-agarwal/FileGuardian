@@ -94,11 +94,19 @@ def startup():
     # Start perf sampler
     _perf_thread.start()
 
+    if config.DEMO_MODE:
+        from core import demo
+        demo.start(monitor.get_watch_dir())
+        logger.info("PUBLIC DEMO MODE: dashboard is read-only")
+
     logger.info("Dashboard -> http://%s:%d", config.FLASK_HOST, config.FLASK_PORT)
 
 
 def shutdown():
     _perf_stop.set()
+    if config.DEMO_MODE:
+        from core import demo
+        demo.stop()
     monitor.stop_monitoring()
 
 
@@ -122,7 +130,8 @@ if __name__ == "__main__":
         # Production WSGI server when available (pip install ".[prod]")
         from waitress import serve
         logger.info("Serving with waitress")
-        serve(app, host=config.FLASK_HOST, port=config.FLASK_PORT, threads=16,
+        serve(app, host=config.FLASK_HOST, port=config.FLASK_PORT,
+              threads=max(16, config.DEMO_MAX_STREAMS + 8),  # SSE streams each hold a thread
               channel_timeout=3600)  # long timeout: SSE streams stay open
         sys.exit(0)
     except ImportError:

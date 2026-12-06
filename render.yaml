@@ -1,0 +1,19 @@
+# Render Blueprint for the public, read-only FileGuardian demo.
+# Render dashboard -> New -> Blueprint -> pick this repository -> Apply.
+# Free plan: the service sleeps after ~15 min without visitors and takes ~1 min to wake up.
+services:
+  - type: web
+    name: fileguardian-demo
+    runtime: docker
+    plan: free
+    autoDeploy: true            # redeploy on every push to main
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT                 # port the container listens on (matches the Dockerfile)
+        value: "5000"
+      - key: FILEGUARDIAN_PORT
+        value: "5000"
+      - key: FILEGUARDIAN_DEMO_MODE
+        value: "1"
+      - key: FILEGUARDIAN_DEMO_STEP_SECS
+        value: "4"

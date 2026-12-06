@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 CSRF_HEADER   = "X-CSRF-Token"
 SAFE_METHODS  = {"GET", "HEAD", "OPTIONS"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+# Read-only endpoints that expose host details (processes, environment), off in demo mode
+DEMO_BLOCKED_PREFIXES = ("/api/process/", "/api/env")
 
 
 def csrf_token() -> str:
@@ -57,11 +59,32 @@ def origin_allowed(origin: str, host_header: str) -> bool:
 def init_security(app: Flask) -> None:
     app.jinja_env.globals["csrf_token"] = csrf_token
 
+    @app.context_processor
+    def _demo_context():
+        return {"demo_mode": config.DEMO_MODE, "repo_url": config.REPO_URL}
+
+    @app.route("/healthz")
+    def _healthz():
+        # Liveness probe for Docker/hosting platforms. Exempt from the Host check
+        # because probes often use an internal IP; it returns no data at all.
+        return "ok", 200, {"Content-Type": "text/plain"}
+
     @app.before_request
     def _guard():
+        if request.path == "/healthz":
+            return None
         if not host_allowed(request.host):
             logger.warning("Rejected request with untrusted Host header: %r", request.host)
             abort(403)
+
+        if config.DEMO_MODE:
+            # Public demo: visitors can look at everything but change nothing,
+            # and endpoints that reveal details about the host are switched off.
+            if request.method not in SAFE_METHODS:
+                return jsonify({"error": "This is a read-only live demo. "
+                                         "Run FileGuardian locally to change settings."}), 403
+            if request.path.startswith(DEMO_BLOCKED_PREFIXES):
+                return jsonify({"error": "Disabled in the public demo."}), 403
 
         if request.method in SAFE_METHODS:
             return None

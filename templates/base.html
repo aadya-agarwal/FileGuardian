@@ -24,7 +24,16 @@
           headers.set('X-CSRF-Token', token);
           init.headers = headers;
         }
-        return nativeFetch(input, init);
+        const pending = nativeFetch(input, init);
+        {% if demo_mode %}
+        // Read-only demo: explain rejected changes instead of failing silently
+        pending.then(function (resp) {
+          if (resp.status === 403 && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+            window.fgDemoToast && window.fgDemoToast();
+          }
+        });
+        {% endif %}
+        return pending;
       };
     })();
   </script>
@@ -68,6 +77,25 @@
       <span class="topbar-time" id="topbar-clock"></span>
     </div>
   </header>
+
+  {% if demo_mode %}
+  <div class="demo-banner" role="note">
+    <strong>Live demo · read-only.</strong>
+    Every event below is captured live from real file operations that a scripted scenario performs in a sandbox folder on this server.
+    <a href="{{ repo_url }}" target="_blank" rel="noopener">Source code ↗</a>
+  </div>
+  <div class="demo-toast" id="demo-toast" role="status" aria-live="polite">
+    This is a read-only demo, so changes are disabled. Run FileGuardian locally to try them.
+  </div>
+  <script>
+    window.fgDemoToast = function () {
+      const t = document.getElementById('demo-toast');
+      t.classList.add('show');
+      clearTimeout(window.fgDemoToastTimer);
+      window.fgDemoToastTimer = setTimeout(function () { t.classList.remove('show'); }, 4000);
+    };
+  </script>
+  {% endif %}
 
   <div class="page-body">
     {% block content %}{% endblock %}

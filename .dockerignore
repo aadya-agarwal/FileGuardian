@@ -9,3 +9,5 @@ logs/
 *.db*
 *.pptx
 analysis_results.md
+docs/
+render.yaml

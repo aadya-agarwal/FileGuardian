@@ -197,9 +197,9 @@ function refreshStats() {
 }
 setInterval(refreshStats, 3000);
 
-fetch('/api/env').then(r=>r.json()).then(checks=>{
+{% if not demo_mode %}fetch('/api/env').then(r=>r.json()).then(checks=>{
   const os = checks.find(c=>c.name==='Operating System');
   if(os) document.getElementById('platform-info').textContent = os.version;
-}).catch(()=>{});
+}).catch(()=>{});{% endif %}
 </script>
 {% endblock %}

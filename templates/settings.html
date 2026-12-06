@@ -176,7 +176,7 @@ function checkEnv(){
       </div>`).join('');
   });
 }
-checkEnv();
+{% if not demo_mode %}checkEnv();{% endif %}
 
 function startMonitor(){
   fetch('/api/monitor/start',{method:'POST'}).then(r=>r.json()).then(d=>{

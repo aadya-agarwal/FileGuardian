@@ -866,3 +866,35 @@ def get_policy_audit_logs(limit: int = 50) -> list:
     except Exception as exc:
         logger.error("get_policy_audit_logs failed: %s", exc)
         return []
+
+
+def prune_old_data(keep_events: int = 2000, keep_perf: int = 2000) -> int:
+    """
+    Keep only the newest `keep_events` events (and newest perf samples), removing
+    incident links, acknowledgements and now-empty incidents that pointed at them.
+    Used by the long-running demo so the database stays small. Returns rows deleted.
+    """
+    with get_write_db() as conn:
+        row = conn.execute(
+            "SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?", (keep_events,)
+        ).fetchone()
+        deleted = 0
+        if row:
+            cutoff = row[0]
+            conn.execute("DELETE FROM incident_events WHERE event_id <= ?", (cutoff,))
+            conn.execute("DELETE FROM alert_acknowledgements WHERE event_id <= ?", (cutoff,))
+            deleted = conn.execute("DELETE FROM events WHERE id <= ?", (cutoff,)).rowcount
+            conn.execute("""
+                DELETE FROM incidents WHERE incident_id NOT IN
+                    (SELECT DISTINCT incident_id FROM incident_events)
+            """)
+            conn.execute("""
+                UPDATE incidents SET event_count =
+                    (SELECT COUNT(*) FROM incident_events ie WHERE ie.incident_id = incidents.incident_id)
+            """)
+        prow = conn.execute(
+            "SELECT id FROM perf_samples ORDER BY id DESC LIMIT 1 OFFSET ?", (keep_perf,)
+        ).fetchone()
+        if prow:
+            deleted += conn.execute("DELETE FROM perf_samples WHERE id <= ?", (prow[0],)).rowcount
+        return deleted

@@ -22,5 +22,5 @@ RUN pip install --no-cache-dir ".[prod]" \
 USER fileguardian
 EXPOSE 5000
 VOLUME ["/var/lib/fileguardian"]
-HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:5000/api/monitor/status')"
+HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:%s/healthz' % __import__('os').environ.get('FILEGUARDIAN_PORT','5000'))"
 CMD ["python", "app.py"]

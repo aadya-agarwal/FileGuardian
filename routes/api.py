@@ -3,6 +3,7 @@ FileGuardian 2.0 – Flask Routes (API + SSE + FIM + Incidents + Exporter)
 """
 import os
 import json
+import time
 import queue
 import threading
 import logging
@@ -96,11 +97,18 @@ def event_stream():
     """Server-Sent Events endpoint for live dashboard updates."""
     q: queue.Queue = queue.Queue(maxsize=100)
     with _sse_lock:
+        # Each open stream holds a server thread; a public demo must not run out of them
+        if config.DEMO_MODE and len(_sse_queues) >= config.DEMO_MAX_STREAMS:
+            return jsonify({"error": "too many live viewers, the page still refreshes periodically"}), 503
         _sse_queues.append(q)
+
+    # In demo mode streams are recycled; the browser's EventSource reconnects by itself
+    deadline = time.monotonic() + config.DEMO_STREAM_SECS if config.DEMO_MODE else None
 
     def generate():
         try:
-            while True:
+            yield "retry: 3000\n\n"
+            while deadline is None or time.monotonic() < deadline:
                 try:
                     data = q.get(timeout=15)
                     yield f"data: {data}\n\n"

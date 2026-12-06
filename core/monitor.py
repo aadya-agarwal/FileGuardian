@@ -28,8 +28,7 @@ from watchdog.observers import Observer
 from watchdog.events import (
     FileSystemEventHandler,
     FileCreatedEvent, FileModifiedEvent, FileDeletedEvent,
-    FileMovedEvent, DirCreatedEvent, DirModifiedEvent,
-    DirDeletedEvent, DirMovedEvent,
+    FileMovedEvent, DirCreatedEvent, DirDeletedEvent, DirMovedEvent,
 )
 
 import config
@@ -71,7 +70,9 @@ def _op_from_event(ev_type: type) -> str:
         FileDeletedEvent: "DELETE",
         FileMovedEvent: "RENAME",
         DirCreatedEvent: "CREATE",
-        DirModifiedEvent: "MODIFY",
+        # DirModifiedEvent is deliberately absent: it only means "a child changed",
+        # which the child's own event already reports. Recording it duplicated every
+        # write and made busy folders trip the repeated-access rule.
         DirDeletedEvent: "DELETE",
         DirMovedEvent: "RENAME",
     }

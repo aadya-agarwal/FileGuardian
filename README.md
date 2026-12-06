@@ -1,74 +1,68 @@
-# 🛡️ FileGuardian 2.0 — File Access & Integrity Monitoring System
+# 🛡️ FileGuardian
 
-[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL2%20%7C%20Windows%20%7C%20macOS-blue.svg)](https://github.com)
-[![Python Version](https://img.shields.io/badge/Python-3.8%2B-brightgreen.svg)](https://python.org)
-[![Database](https://img.shields.io/badge/Database-SQLite3%20WAL%20Mode-orange.svg)](https://sqlite.org)
-[![Framework](https://img.shields.io/badge/Web%20Framework-Flask%203.0%2B-lightgrey.svg)](https://flask.palletsprojects.com)
-[![Engine](https://img.shields.io/badge/Event%20Engine-Watchdog%20%2B%20inotify-purple.svg)](https://github.com/gorakhargosh/watchdog)
-[![Integrity](https://img.shields.io/badge/Cryptographic%20FIM-SHA--256%20Streaming-red.svg)](https://en.wikipedia.org/wiki/File_integrity_monitoring)
+**Real-time file monitoring and integrity checking for Linux and Windows.** FileGuardian watches a folder, works out which process touched each file, verifies SHA-256 integrity against an approved baseline, flags suspicious behaviour with a rule engine, and groups related alerts into incidents, all shown live in a web dashboard.
 
----
+[![CI](https://github.com/aadya-agarwal/FileGuardian/actions/workflows/ci.yml/badge.svg)](https://github.com/aadya-agarwal/FileGuardian/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12-blue)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)
+![Docker](https://img.shields.io/badge/docker-ready-2496ED)
 
-## 📌 Overview
+![FileGuardian demo: live events, alerts, an integrity-breach incident and the FIM baseline](docs/demo.gif)
 
-**FileGuardian 2.0** is a real-time operating system file security, process attribution, and cryptographic file integrity monitoring (FIM) platform. Designed and engineered as an advanced Systems & OS Security project, FileGuardian bridges low-level kernel filesystem notifications with high-level security intelligence, automated incident correlation, and forensic auditing.
-
-Unlike naive file watchers, FileGuardian operates on **real OS events** without fabricating or synthesizing data:
-- Captures granular filesystem lifecycle events (**CREATE**, **MODIFY**, **DELETE**, **RENAME**, **PERMISSION/CHMOD**).
-- Resolves operating system process lineage (**PID**, executable path, parent process ID, parent name, user identity, octal permissions).
-- Tracks cryptographic hashes (**SHA-256**) in 64 KB streams to detect unauthorized tampering and permission drift.
-- Clusters security alerts into cohesive **Security Incident Timelines** across a configurable correlation window (default 5 minutes, `INCIDENT_CORRELATION_WINDOW`).
-- Provides dual operational modes: a **Modern Dark Glassmorphic Web Dashboard** (with Server-Sent Events & browser-native Web Notifications) and a standalone **Terminal CLI Utility** (`fileguardian_cli.py`).
+<sub>Everything in this recording is real: a scripted scenario performs file operations in a sandbox folder and FileGuardian detects them live (tampered config file, private key dropped, burst of writes, world-writable script, protected file deleted).</sub>
 
 ---
 
-## 🏗️ System Architecture
+## 🚀 Quick start
 
+```bash
+git clone https://github.com/aadya-agarwal/FileGuardian.git && cd FileGuardian
+pip install -e .
+python app.py          # open http://127.0.0.1:5000, then change files in ~/FileGuardianDemo
 ```
-+-----------------------------------------------------------------------------------+
-|                                 USER INTERFACES                                   |
-|  - Web Dashboard (Flask + SSE + Vanilla CSS / Modern Typography) [Port 5000]      |
-|  - CLI Management & Investigation Utility (fileguardian_cli.py)                   |
-+-----------------------------------------------------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-|                              CORE ENGINE & LOGIC                                  |
-|  +--------------------+  +--------------------+  +-----------------------------+  |
-|  | Watchdog (inotify) |  |   FIM Engine       |  | Process Attribution         |  |
-|  | - Event capture    |  | - SHA-256 chunked  |  | - /proc/<pid>/fd traversal  |  |
-|  | - File lifecycles  |  | - Baseline manager |  | - Parent lineage (ppid/exe) |  |
-|  +--------------------+  +--------------------+  +-----------------------------+  |
-|            |                       |                            |                 |
-|            +-----------------------+----------------------------+                 |
-|                                    v                                              |
-|  +-----------------------------------------------------------------------------+  |
-|  | Policy Engine (core/policy_engine.py)                                       |  |
-|  | - Evaluates REPEATED_ACCESS, SENSITIVE_EXT, PROTECTED_DELETE, FIM_MISMATCH   |  |
-|  | - Dynamic config & in-memory rule state synchronized with DB                |  |
-|  +-----------------------------------------------------------------------------+  |
-|                                    v                                              |
-|  +-----------------------------------------------------------------------------+  |
-|  | Incident Manager & Correlator (core/incident_manager.py)                    |  |
-|  | - Correlation window (300s, configurable) | Target & Process clustering     |  |
-|  | - Explicitly separates observed facts from correlation hypotheses          |  |
-|  +-----------------------------------------------------------------------------+  |
-|                                    v                                              |
-|  +--------------------+  +--------------------+  +-----------------------------+  |
-|  | Exporter (CSV/JSON)|  | Benchmark Module   |  | Alert Triage Manager        |  |
-|  | - Formula sanitizer|  | - Latency p50..p99 |  | - Ack/Investigate/Resolve   |  |
-|  +--------------------+  +--------------------+  +-----------------------------+  |
-+-----------------------------------------------------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-|                        DATABASE LAYER (database/db.py)                            |
-|  - SQLite 3 (WAL Mode, timeout=60s, autocommit isolation, re-entrant mutex)       |
-|  - Non-destructive forward migrations (ALTER TABLE preserving history)            |
-|  - Tables: events, fim_baseline, fim_scans, incidents, incident_events,          |
-|            policy_config, policy_audit_trail, alert_acknowledgements, perf_samples |
-+-----------------------------------------------------------------------------------+
+
+### Run the self-playing demo
+
+The demo mode makes the dashboard read-only and runs the scripted scenario from the recording above, so there is something to see straight away:
+
+```bash
+docker build -t fileguardian . && docker run --rm -p 127.0.0.1:5000:5000 -e FILEGUARDIAN_DEMO_MODE=1 fileguardian
 ```
+
+Without Docker: `FILEGUARDIAN_DEMO_MODE=1 python app.py`. A [Render](https://render.com) blueprint ([`render.yaml`](render.yaml)) deploys the same demo as a public site.
+
+---
+
+## 🏗️ How it works
+
+```mermaid
+flowchart TB
+    subgraph CAP [Capture]
+        direction LR
+        FS[("Watched folder")] -->|"inotify / ReadDirectoryChangesW"| W["Watchdog thread<br/>filter + enqueue only"]
+        W -->|"bounded queue,<br/>drops counted"| K["Event worker<br/>metadata + process attribution"]
+        K --> C["Correlator<br/>150 ms de-duplication"]
+        A[("auditd log<br/>Linux, optional")] --> C
+    end
+    subgraph DET [Detection]
+        direction LR
+        F["FIM check<br/>SHA-256 vs baseline"] --> R["Policy engine<br/>10 rules"]
+        R --> I["Incident grouping<br/>same file / same process"]
+        R --> D[("SQLite (WAL)")]
+    end
+    subgraph OUT [Outputs]
+        direction LR
+        UI["Web dashboard<br/>live via Server-Sent Events"]
+        CLI["Terminal CLI"]
+        X["CSV / JSON<br/>evidence export"]
+    end
+    CAP -->|"merged events"| DET
+    DET --> OUT
+```
+
+* **Non-blocking capture:** the OS-event thread only enqueues. Metadata, attribution, hashing, rule evaluation and database writes run on worker threads, so slow work never stalls event delivery. If the queue ever overflows, dropped events are counted and reported rather than silently lost.
+* **Honest attribution:** each event records *how* the process was identified (`auditd`, `/proc/<pid>/fd` match, or `UNVERIFIED`). FileGuardian never guesses a PID.
+* **Evidence vs. inference:** incident timelines keep observed facts (hashes, permissions, users) separate from the grouping hypothesis.
 
 ---
 
@@ -76,28 +70,26 @@ Unlike naive file watchers, FileGuardian operates on **real OS events** without 
 
 ### 1. 🔍 Real-Time Filesystem Monitoring
 * **Kernel Event Ingestion**: Direct integration with platform-native event subsystems via `watchdog` (`inotify` on Linux, `ReadDirectoryChangesW` on Windows, `kqueue` on macOS).
-* **Full Event Lifecycles**: Captures `CREATE`, `MODIFY`, `DELETE`, `RENAME`, and attribute/permission updates with microsecond-precision timestamps.
-* **Smart Deduplication**: Sub-second deduplication buffer (0.5s window) filters OS noise and duplicate descriptor flushes.
+* **Full Event Lifecycles**: Captures `CREATE`, `MODIFY`, `DELETE` and `RENAME` for files and folders. Folder "modified" notifications are ignored because the child file's own event already reports the change.
+* **Smart Deduplication**: A 150 ms window merges the several raw OS notifications one logical write produces, keeping an exact access count.
 
 ### 2. 🔐 Cryptographic File Integrity Monitoring (FIM)
 * **Chunked Streaming SHA-256**: Hashes files in 64 KB streaming blocks (`hashlib.sha256()`) without loading entire large binaries into memory.
 * **Baseline Manager**: Establishes cryptographic ground-truth for monitored folders including file size, octal permissions, ownership (`owner:grp`), and cryptographic digest.
 * **Drift & Tamper Detection**:
   - `FIM_HASH_MISMATCH` (**CRITICAL**): Content alteration post-baseline.
-  - `FIM_FILE_DELETED` (**HIGH**): Monitored file removed from disk.
-  - `FIM_METADATA_DRIFT` (**MEDIUM**): Permission octal modified (e.g., world-writable `0777`), ownership change, or unexpected size delta.
+  - `FIM_FILE_DELETED` (**CRITICAL**): Monitored file removed from disk.
+  - `FIM_METADATA_DRIFT` (**HIGH**): Permissions or owner changed compared with the baseline.
 * **On-Demand & Automated Auditing**: Trigger instant FIM scans from the UI or API and review differential reports.
 
 ### 3. 🎯 Multi-Tier Process Attribution & Lineage
 * **Attribution Pipeline**:
   - **Tier 1 (Auditd Netlink)**: Matches kernel `auditd` syscall records when active.
-  - **Tier 2 (/proc File Descriptor Traversal)**: Inspects `/proc/<pid>/fd` descriptor symlinks at the event timestamp.
-  - **Tier 3 (Active Process Inspection)**: Scans active process working directories and commands.
+  - **Tier 2 (/proc File Descriptor Traversal)**: Inspects `/proc/<pid>/fd` descriptor symlinks right after the event (Linux). On Windows this tier is off by default because scanning every process's handles is too slow per event.
 * **Process Lineage**: Resolves full executable path (`exe`), parent process ID (`ppid`), parent executable name (`parent_name`), command-line arguments (`cmdline`), UID, and username.
 * **Strict Confidence Scoring**: Explicitly rates attribution certainty:
   - `VERIFIED`: Exact kernel syscall match.
   - `MEDIUM`: Active `/proc` descriptor match at event timestamp.
-  - `LOW`: Process executing inside the target tree.
   - `UNVERIFIED`: Ephemeral command terminated before kernel polling window.
 * **Zero Fabrication Principle**: FileGuardian never fabricates synthetic PIDs or processes for short-lived shell utilities (e.g., `touch`, `rm`).
 
@@ -105,10 +97,11 @@ Unlike naive file watchers, FileGuardian operates on **real OS events** without 
 * Evaluates events against active security policies in real time:
   - `REPEATED_ACCESS`: Flags burst access exceeding thresholds (e.g., >10 ops/min on a single path).
   - `SENSITIVE_EXT`: Flags creation/modification of sensitive files (`.pem`, `.key`, `.passwd`, `.shadow`).
-  - `PROTECTED_FILE`: Enforces access control lists on critical files.
+  - `PROTECTED_MODIFY`: Flags an unapproved process modifying a protected file.
   - `PROTECTED_DELETE`: Generates high-severity alerts on protected file removal.
   - `UNAUTHORIZED_USER`: Alerts on unapproved UID/username access.
-  - `UNAPPROVED_PROCESS`: Detects unknown processes modifying sensitive directory structures.
+  - `PERMISSION_DRIFT`: Flags world-writable files (Linux/macOS; Windows has no POSIX mode bits).
+  - `PERM_CHANGE`, `FIM_HASH_MISMATCH`, `FIM_FILE_DELETED`, `FIM_METADATA_DRIFT`: see the FIM section above.
 * **Dynamic Persistence**: Toggle rules on/off or change thresholds live from the Web UI or REST API without restarting the server.
 * **Administrative Audit Trail**: Every policy change is recorded with administrator identity, timestamp, rule ID, and before/after diff in `policy_audit_trail`.
 
@@ -236,7 +229,7 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
 ## 🚀 Getting Started
 
 ### Prerequisites
-* **Python**: 3.8 or higher (Python 3.10+ recommended)
+* **Python**: 3.9 or higher (CI tests 3.10 and 3.12)
 * **Operating System**: 
   - Linux (Ubuntu 20.04/22.04/24.04 LTS native or WSL2)
   - Windows (10/11)
@@ -436,7 +429,8 @@ served by waitress instead of the Flask development server.
 3. **DNS-rebinding and cross-origin protection**: Requests whose `Host` is not a loopback name (or listed in `FILEGUARDIAN_ALLOWED_HOSTS`) are rejected, as are state-changing requests with a foreign `Origin`.
 4. **Path restriction**: File and directory inspection endpoints only accept paths inside monitored directories.
 5. **Per-install secret**: The secret key is generated randomly on first start and stored in `data/.secret_key` (never committed).
-6. **CSV Formula Injection (CWE-1236)**: Exported CSV fields starting with `=`, `+`, `-`, `@`, `	`, `` are prefixed with `'`.
+6. **CSV Formula Injection (CWE-1236)**: Exported CSV fields starting with `=`, `+`, `-`, `@`, `	`, `
+` are prefixed with `'`.
 7. **Non-blocking pipeline**: The watchdog thread only enqueues events. Attribution, hashing, policy evaluation and DB writes run on worker threads; if the bounded queue overflows, dropped events are counted and reported in `/api/performance` rather than lost silently.
 8. **Database Concurrency**: SQLite WAL mode, `busy_timeout`, and a re-entrant write lock prevent `database is locked` errors under bursts.
 9. **Memory**: SHA-256 hashing streams 64 KB blocks; the repeated-access tracker prunes old entries so memory is bounded by recently active files.

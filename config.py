@@ -60,11 +60,22 @@ INCIDENT_CORRELATION_WINDOW = 300.0  # seconds: suspicious events this close tog
 
 # ─── Flask ────────────────────────────────────────────────────────────────────
 FLASK_HOST  = _env("HOST", "127.0.0.1")
-FLASK_PORT  = int(_env("PORT", 5000))
+# Hosting platforms (Render, Railway, Heroku...) tell the app which port to use via $PORT
+FLASK_PORT  = int(_env("PORT", os.environ.get("PORT", 5000)))
 FLASK_DEBUG = False
 
 # Extra Host header values accepted besides localhost (comma separated), e.g. for Docker.
 ALLOWED_HOSTS = {h.strip().lower() for h in _env("ALLOWED_HOSTS", "").split(",") if h.strip()}
+# Render publishes the service's public hostname in this variable
+if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.add(os.environ["RENDER_EXTERNAL_HOSTNAME"].lower())
+
+# ─── Public demo mode ─────────────────────────────────────────────────────────
+# Read-only dashboard + scripted scenario of real file operations in the watch folder.
+DEMO_MODE        = _env("DEMO_MODE", "0") == "1"
+DEMO_MAX_STREAMS = int(_env("DEMO_MAX_STREAMS", 20))   # concurrent live-update connections
+DEMO_STREAM_SECS = int(_env("DEMO_STREAM_SECS", 300))  # browsers reconnect automatically
+REPO_URL         = _env("REPO_URL", "https://github.com/aadya-agarwal/FileGuardian")
 
 
 def _load_or_create_secret(path: str) -> str:
