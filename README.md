@@ -36,6 +36,8 @@ Without Docker: `FILEGUARDIAN_DEMO_MODE=1 python app.py`. The [live demo](https:
 
 In demo mode the dashboard is **read-only**: it is one shared public instance with no login, so visitors can see every page, alert, incident and export, but cannot stop monitoring, change rules or point the app at other paths. Running FileGuardian locally gives full control.
 
+The one exception is the **"Try it: attack the sandbox"** panel on the Live Activity page. Visitors can launch real attacks on the sandbox folder (tamper with an integrity-baselined config file, drop a private key, delete a protected file, hammer a file, make a script world-writable) and see how long FileGuardian takes to flag each one. Attacks come from a fixed catalogue, so visitors never supply a path or parameter. Each one is undone automatically after a few seconds, and requests are rate-limited per visitor and globally.
+
 ---
 
 ## 🏗️ How it works

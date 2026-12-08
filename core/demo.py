@@ -12,6 +12,10 @@ The scenario covers each detection type:
   world-writable permissions (Linux), tampering with an integrity-baselined
   config file, and deletion of a protected file.
 
+Visitors can also launch any of those attacks themselves from a fixed catalogue
+(see ATTACKS / simulate). They choose an attack by name only, never a path or a
+parameter, and each attack is undone automatically a few seconds later.
+
 It also keeps the demo bounded: the sandbox folder never grows, and old
 database rows are pruned so a long-running free-tier instance stays small.
 """
@@ -30,6 +34,7 @@ _thread = None
 
 STEP_DELAY = float(os.environ.get("FILEGUARDIAN_DEMO_STEP_SECS", "4"))
 KEEP_EVENTS = int(os.environ.get("FILEGUARDIAN_DEMO_KEEP_EVENTS", "2000"))
+CLEANUP_DELAY = 6.0   # seconds before a visitor-triggered attack is undone
 
 _ORIGINAL_CONF = (
     "# Production service configuration\n"
@@ -38,6 +43,9 @@ _ORIGINAL_CONF = (
     "admin_users = ops-team\n"
 )
 _TAMPERED_CONF = _ORIGINAL_CONF.replace("tls_required = true", "tls_required = false") + "admin_users = intruder\n"
+
+_fs_lock = threading.Lock()                 # serialises scenario steps and visitor attacks
+_state = {"paths": None, "actions": None}   # set once the sandbox is prepared
 
 
 def _paths(root: str) -> dict:
@@ -79,11 +87,12 @@ def prepare_sandbox(root: str) -> dict:
     config.PROTECTED_FILES = sorted(protected)
     db.set_policy_config("protected_files", config.PROTECTED_FILES, user="demo-setup",
                          reason="Demo: payroll.csv is a protected file")
+    _state["paths"], _state["actions"] = p, _actions(p)
     return p
 
 
-def _scenario(p: dict):
-    """Yield (description, action) pairs; each action performs one real file operation."""
+def _actions(p: dict) -> dict:
+    """Named real file operations on the sandbox, shared by the loop and visitor attacks."""
     def append_notes():
         _write(p["notes"], f"- action item recorded at {time.strftime('%H:%M:%S')}\n", "a")
 
@@ -128,33 +137,124 @@ def _scenario(p: dict):
     def restore_payroll():
         _write(p["payroll"], "employee,salary\nA. Example,100\n")
 
+    return {
+        "append_notes": append_notes, "edit_report": edit_report,
+        "tamper_conf": tamper_conf, "restore_conf": restore_conf,
+        "drop_key": drop_key, "remove_key": remove_key,
+        "burst_access": burst_access, "truncate_access": truncate_access,
+        "world_writable": world_writable, "fix_permissions": fix_permissions,
+        "delete_payroll": delete_payroll, "restore_payroll": restore_payroll,
+    }
+
+
+def _scenario(p: dict):
+    """(description, action) pairs for the self-playing loop."""
+    a = _actions(p)
     return [
-        ("Routine edit of meeting notes", append_notes),
-        ("Integrity breach: service.conf tampered (TLS disabled, admin added)", tamper_conf),
-        ("Routine report revision", edit_report),
-        ("Private key file dropped into secrets/", drop_key),
-        ("Burst of reads/writes on access history", burst_access),
-        ("Backup script made world-writable", world_writable),
-        ("Protected payroll.csv deleted", delete_payroll),
-        ("Cleanup: config restored to approved baseline", restore_conf),
-        ("Cleanup: key removed", remove_key),
-        ("Cleanup: permissions fixed", fix_permissions),
-        ("Cleanup: payroll restored", restore_payroll),
-        ("Cleanup: access history rotated", truncate_access),
+        ("Routine edit of meeting notes", a["append_notes"]),
+        ("Integrity breach: service.conf tampered (TLS disabled, admin added)", a["tamper_conf"]),
+        ("Routine report revision", a["edit_report"]),
+        ("Private key file dropped into secrets/", a["drop_key"]),
+        ("Burst of reads/writes on access history", a["burst_access"]),
+        ("Backup script made world-writable", a["world_writable"]),
+        ("Protected payroll.csv deleted", a["delete_payroll"]),
+        ("Cleanup: config restored to approved baseline", a["restore_conf"]),
+        ("Cleanup: key removed", a["remove_key"]),
+        ("Cleanup: permissions fixed", a["fix_permissions"]),
+        ("Cleanup: payroll restored", a["restore_payroll"]),
+        ("Cleanup: access history rotated", a["truncate_access"]),
     ]
 
+
+# ─── Visitor-triggered attacks ────────────────────────────────────────────────
+
+ATTACKS = {
+    "tamper_config": {
+        "label": "Tamper with a config file",
+        "detail": "Disables TLS and adds an admin user in config/service.conf, which has an approved SHA-256 baseline.",
+        "action": "tamper_conf", "cleanup": "restore_conf",
+        "rule": "FIM_HASH_MISMATCH", "file": "conf",
+    },
+    "drop_key": {
+        "label": "Drop a private key",
+        "detail": "Writes secrets/deploy.key, a credential file type that should never appear unexpectedly.",
+        "action": "drop_key", "cleanup": "remove_key",
+        "rule": "SENSITIVE_EXT", "file": "key",
+    },
+    "delete_payroll": {
+        "label": "Delete a protected file",
+        "detail": "Removes finance/payroll.csv, which is on the protected-files list.",
+        "action": "delete_payroll", "cleanup": "restore_payroll",
+        "rule": "PROTECTED_DELETE", "file": "payroll",
+    },
+    "burst_access": {
+        "label": "Hammer a file",
+        "detail": "Writes app/access_history.txt 14 times in under a second, like a scraper or brute-force loop.",
+        "action": "burst_access", "cleanup": "truncate_access",
+        "rule": "REPEATED_ACCESS", "file": "access",
+    },
+    "world_writable": {
+        "label": "Make a script world-writable",
+        "detail": "chmod 777 on app/backup.sh, so any user could change what the backup job runs.",
+        "action": "world_writable", "cleanup": "fix_permissions",
+        "rule": "PERMISSION_DRIFT", "file": "script", "posix_only": True,
+    },
+}
+
+
+class AttackUnavailable(Exception):
+    pass
+
+
+def available_attacks() -> list:
+    """Public catalogue for the UI: ids, labels and expected rules, no paths or internals."""
+    return [
+        {"id": key, "label": a["label"], "detail": a["detail"], "rule": a["rule"]}
+        for key, a in ATTACKS.items()
+        if not (a.get("posix_only") and not config.POSIX_PERMISSIONS)
+    ]
+
+
+def simulate(attack_id: str) -> dict:
+    """Run one catalogued attack now and schedule its cleanup. Raises AttackUnavailable."""
+    spec = ATTACKS.get(attack_id)
+    if spec is None or (spec.get("posix_only") and not config.POSIX_PERMISSIONS):
+        raise AttackUnavailable(f"unknown attack '{attack_id}'")
+    actions = _state["actions"]
+    if actions is None:
+        raise AttackUnavailable("the demo sandbox is not running")
+
+    started = time.time()
+    with _fs_lock:
+        actions[spec["action"]]()
+    logger.info("[demo] visitor attack: %s", attack_id)
+
+    def _cleanup():
+        with _fs_lock:
+            try:
+                actions[spec["cleanup"]]()
+            except Exception as exc:
+                logger.warning("[demo] cleanup for %s failed: %s", attack_id, exc)
+
+    timer = threading.Timer(CLEANUP_DELAY, _cleanup)
+    timer.daemon = True
+    timer.start()
+    return {"attack": attack_id, "rule": spec["rule"],
+            "file_path": _state["paths"][spec["file"]], "started_at": started}
+
+
+# ─── Self-playing loop ────────────────────────────────────────────────────────
 
 def _loop(root: str):
     p = prepare_sandbox(root)
     steps = _scenario(p)
-    cycle = 0
     while not _stop.is_set():
-        cycle += 1
         for desc, action in steps:
             if _stop.is_set():
                 return
             try:
-                action()
+                with _fs_lock:
+                    action()
                 logger.info("[demo] %s", desc)
             except Exception as exc:
                 logger.warning("[demo] step failed (%s): %s", desc, exc)

@@ -59,13 +59,13 @@ function refreshFiles(){
     const tb = document.getElementById('files-tbody');
     if(!files.length){ tb.innerHTML='<tr><td colspan="8" class="empty">No events yet.</td></tr>'; return; }
     tb.innerHTML = files.map(f=>`<tr>
-      <td class="truncate mono" title="${f.file_path}">${f.file_path}</td>
-      <td>${f.file_type||'—'}</td>
-      <td class="mono perm">${f.permissions||'—'}</td>
-      <td class="mono">${f.perm_octal||'—'}</td>
-      <td>${f.owner||'—'}</td>
-      <td>${f.grp||'—'}</td>
-      <td>${f.file_size||'—'}</td>
+      <td class="truncate mono" title="${esc(f.file_path)}">${esc(f.file_path)}</td>
+      <td>${esc(f.file_type||'—')}</td>
+      <td class="mono perm">${esc(f.permissions||'—')}</td>
+      <td class="mono">${esc(f.perm_octal||'—')}</td>
+      <td>${esc(f.owner||'—')}</td>
+      <td>${esc(f.grp||'—')}</td>
+      <td>${esc(f.file_size||'—')}</td>
       <td><a href="/file-detail?path=${encodeURIComponent(f.file_path)}" class="btn-sm">View</a></td>
     </tr>`).join('');
   });
@@ -78,22 +78,23 @@ function scanDir(){
   el.innerHTML = '<div class="loading">Scanning…</div>';
   fetch('/api/directory/scan?path='+encodeURIComponent(dir))
     .then(r=>r.json()).then(files=>{
+      if(!Array.isArray(files)){ el.innerHTML=`<div class="error">${esc(files.error||'Scan failed')}</div>`; return; }
       if(!files.length){ el.innerHTML='<div class="empty">No files found.</div>'; return; }
       el.innerHTML = `<table class="data-table mt">
         <thead><tr><th>Path</th><th>Type</th><th>Perm</th><th>Octal</th><th>Owner</th><th>Grp</th><th>UID</th><th>GID</th><th>Size</th></tr></thead>
         <tbody>${files.map(f=>`<tr>
-          <td class="mono truncate">${f.path}</td>
-          <td>${f.file_type||'—'}</td>
-          <td class="mono perm">${f.full_perm||f.permissions||'—'}</td>
-          <td class="mono">${f.perm_octal||'—'}</td>
-          <td>${f.owner||'—'}</td>
-          <td>${f.group||'—'}</td>
-          <td class="mono">${f.uid}</td>
-          <td class="mono">${f.gid}</td>
-          <td>${f.file_size}</td>
+          <td class="mono truncate" title="${esc(f.path)}">${esc(f.path)}</td>
+          <td>${esc(f.file_type||'—')}</td>
+          <td class="mono perm">${esc(f.full_perm||f.permissions||'—')}</td>
+          <td class="mono">${esc(f.perm_octal||'—')}</td>
+          <td>${esc(f.owner||'—')}</td>
+          <td>${esc(f.group||'—')}</td>
+          <td class="mono">${esc(f.uid)}</td>
+          <td class="mono">${esc(f.gid)}</td>
+          <td>${esc(f.file_size)}</td>
         </tr>`).join('')}</tbody>
       </table>`;
-    }).catch(e=>{ el.innerHTML=`<div class="error">Error: ${e}</div>`; });
+    }).catch(e=>{ el.innerHTML=`<div class="error">Error: ${esc(e)}</div>`; });
 }
 </script>
 {% endblock %}

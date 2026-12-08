@@ -29,6 +29,9 @@ SAFE_METHODS  = {"GET", "HEAD", "OPTIONS"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 # Read-only endpoints that expose host details (processes, environment), off in demo mode
 DEMO_BLOCKED_PREFIXES = ("/api/process/", "/api/env")
+# The only state-changing endpoint allowed in demo mode: catalogued, rate-limited attack
+# simulation. It still goes through the Origin and CSRF checks below.
+DEMO_ALLOWED_WRITES = ("/api/demo/simulate/",)
 
 
 def csrf_token() -> str:
@@ -80,7 +83,7 @@ def init_security(app: Flask) -> None:
         if config.DEMO_MODE:
             # Public demo: visitors can look at everything but change nothing,
             # and endpoints that reveal details about the host are switched off.
-            if request.method not in SAFE_METHODS:
+            if request.method not in SAFE_METHODS and not request.path.startswith(DEMO_ALLOWED_WRITES):
                 return jsonify({"error": "This is a read-only live demo. "
                                          "Run FileGuardian locally to change settings."}), 403
             if request.path.startswith(DEMO_BLOCKED_PREFIXES):

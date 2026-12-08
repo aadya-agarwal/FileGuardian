@@ -3,6 +3,18 @@
 {% block page_title %}⚡ Live Activity Feed{% endblock %}
 
 {% block content %}
+{% if demo_mode %}
+<section class="panel attack-panel" aria-labelledby="attack-title">
+  <div class="attack-head">
+    <div>
+      <h2 id="attack-title" class="attack-title">🎯 Try it: attack the sandbox</h2>
+      <p class="attack-sub">Each button performs a real file operation in this server's sandbox folder. Watch FileGuardian catch it in the feed below. Every change is undone automatically a few seconds later.</p>
+    </div>
+  </div>
+  <div class="attack-grid" id="attack-grid"><div class="empty">Loading attacks…</div></div>
+  <div class="attack-result" id="attack-result" role="status" aria-live="polite"></div>
+</section>
+{% endif %}
 <div class="live-controls">
   <div class="watch-dir-display">
     <strong>Monitoring:</strong> <code id="ld-watchdir">{{ watch_dir }}</code>
@@ -85,6 +97,8 @@ function updateCounters(){
 
 function ts(epoch){ return new Date(epoch*1000).toLocaleTimeString(); }
 
+// esc() is defined in static/js/main.js: every event field below is untrusted.
+
 function addRow(ev){
   if(filterStatus && ev.status !== filterStatus) return;
   if(filterOp     && ev.operation !== filterOp)  return;
@@ -102,16 +116,16 @@ function addRow(ev){
 
   tr.innerHTML = `
     <td class="mono">${ts(ev.timestamp)}</td>
-    <td class="truncate" title="${ev.file_path||''}">${fname}</td>
-    <td><span class="badge badge-op-${(ev.operation||'').toLowerCase()}">${ev.operation||'?'}</span></td>
-    <td class="mono">${ev.pid||'—'}</td>
-    <td class="mono">${ev.process_name||'—'}</td>
-    <td>${ev.username||'—'}</td>
-    <td class="mono">${ev.uid>=0?ev.uid:'—'}</td>
-    <td class="mono perm">${ev.permissions||'—'}</td>
-    <td>${ev.owner||'—'}</td>
-    <td><span class="badge badge-${(ev.status||'normal').toLowerCase()}">${ev.status||'?'}</span></td>
-    <td class="reason-cell">${ev.reason||''}</td>
+    <td class="truncate" title="${esc(ev.file_path)}">${esc(fname)}</td>
+    <td><span class="badge badge-op-${esc((ev.operation||'').toLowerCase())}">${esc(ev.operation||'?')}</span></td>
+    <td class="mono">${esc(ev.pid||'—')}</td>
+    <td class="mono">${esc(ev.process_name||'—')}</td>
+    <td>${esc(ev.username||'—')}</td>
+    <td class="mono">${esc(ev.uid>=0?ev.uid:'—')}</td>
+    <td class="mono perm">${esc(ev.permissions||'—')}</td>
+    <td>${esc(ev.owner||'—')}</td>
+    <td><span class="badge badge-${esc((ev.status||'normal').toLowerCase())}">${esc(ev.status||'?')}</span></td>
+    <td class="reason-cell">${esc(ev.reason)}</td>
   `;
   tbody.prepend(tr);
   setTimeout(()=>tr.classList.remove('row-new','new-suspicious'), 1500);
@@ -150,5 +164,75 @@ function pollEvents(){
 pollEvents();
 setInterval(pollEvents, 1000);
 
+{% if demo_mode %}
+// ─── Attack simulator (demo mode) ────────────────────────────────────────────
+const attackGrid = document.getElementById('attack-grid');
+const attackOut  = document.getElementById('attack-result');
+const SEV_CLASS  = {CRITICAL:'sev-chip-critical', HIGH:'sev-chip-high', MEDIUM:'sev-chip-medium', LOW:'sev-chip-low'};
+
+function setAttackButtons(disabled){
+  attackGrid.querySelectorAll('button').forEach(b => b.disabled = disabled);
+}
+
+function showResult(html, kind){
+  attackOut.className = 'attack-result show ' + (kind || '');
+  attackOut.innerHTML = html;
+}
+
+async function waitForDetection(run, label, clickedAt){
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline){
+    await new Promise(r => setTimeout(r, 400));
+    let alerts = [];
+    try {
+      alerts = await fetch('/api/alerts?limit=25&rule_id=' + encodeURIComponent(run.rule)).then(r => r.json());
+    } catch (e) { continue; }
+    const hit = alerts.find(a => a.file_path === run.file_path && a.timestamp >= run.started_at - 0.5);
+    if (hit){
+      const secs = ((Date.now() - clickedAt) / 1000).toFixed(1);
+      showResult(
+        `<strong>✅ Caught in ${secs}s.</strong> ` +
+        `<span class="sev-chip ${SEV_CLASS[hit.severity]||''}">${esc(hit.severity)}</span> ` +
+        `<code>${esc(hit.rule_id)}</code> ${esc(hit.reason)} ` +
+        `<a href="/incidents">See the incident →</a>`, 'ok');
+      return;
+    }
+  }
+  showResult(`⚠️ “${esc(label)}” ran, but no matching alert appeared within 15 s. The server may be busy; check the feed below.`, 'warn');
+}
+
+async function launchAttack(attack){
+  setAttackButtons(true);
+  const clickedAt = Date.now();
+  showResult(`⏳ <strong>${esc(attack.label)}</strong>… waiting for FileGuardian to notice.`, 'pending');
+  try {
+    const resp = await fetch('/api/demo/simulate/' + encodeURIComponent(attack.id), {method: 'POST'});
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok){
+      showResult('⚠️ ' + esc(body.error || ('Request failed (' + resp.status + ')')), 'warn');
+      return;
+    }
+    await waitForDetection(body, attack.label, clickedAt);
+  } catch (e) {
+    showResult('⚠️ Could not reach the server. Try again in a moment.', 'warn');
+  } finally {
+    setTimeout(() => setAttackButtons(false), 1500);
+  }
+}
+
+fetch('/api/demo/attacks').then(r => r.json()).then(data => {
+  attackGrid.innerHTML = '';
+  (data.attacks || []).forEach(a => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'attack-btn';
+    btn.innerHTML = `<span class="attack-btn-label">${esc(a.label)}</span>` +
+                    `<span class="attack-btn-detail">${esc(a.detail)}</span>` +
+                    `<span class="attack-btn-rule">Expected: <code>${esc(a.rule)}</code></span>`;
+    btn.addEventListener('click', () => launchAttack(a));
+    attackGrid.appendChild(btn);
+  });
+}).catch(() => { attackGrid.innerHTML = '<div class="empty">Attack simulator unavailable.</div>'; });
+{% endif %}
 </script>
 {% endblock %}

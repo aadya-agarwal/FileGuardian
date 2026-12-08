@@ -105,7 +105,7 @@ function ackAlert(eventId, newStatus) {
         badge.style.color = 'var(--green)';
       }
       const btns = document.getElementById(`triage-btns-${eventId}`);
-      if (btns) btns.innerHTML = `<span style="font-size:0.75rem; color:var(--text-muted);">Updated: ${newStatus}</span>`;
+      if (btns) btns.innerHTML = `<span style="font-size:0.75rem; color:var(--text-muted);">Updated: ${esc(newStatus)}</span>`;
     }
   });
 }

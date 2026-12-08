@@ -94,7 +94,7 @@
 
 <script>
 function updateStatus(status) {
-  fetch('/api/incidents/{{ incident.incident_id }}/status', {
+  fetch('/api/incidents/' + encodeURIComponent({{ incident.incident_id|tojson }}) + '/status', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status: status })

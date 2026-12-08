@@ -3,6 +3,15 @@
  * Shared JS: clock, monitor status, alert badge, desktop notifications, sidebar state
  */
 
+// ─── HTML escaping ───────────────────────────────────────────────────────────
+// Everything FileGuardian displays ultimately comes from the filesystem (file names,
+// owners, groups) or the server, so it is untrusted. Any value placed into HTML via
+// innerHTML or a template literal MUST go through esc(), otherwise a file named
+// "<img src=x onerror=...>" in a watched folder would run script in the dashboard.
+function esc(v){
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 // ─── Live Clock ──────────────────────────────────────────────────────────────
 function updateClock() {
   const el = document.getElementById('topbar-clock');

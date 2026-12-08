@@ -484,3 +484,47 @@ canvas { width: 100% !important; border-radius: var(--radius); background: rgba(
   .demo-banner { margin: 0 16px; }
   .demo-toast { left: 16px; right: 16px; max-width: none; }
 }
+
+/* ─── Demo attack simulator ──────────────────────────────────────────────── */
+.attack-panel { padding: 20px; margin-bottom: 20px; border-color: rgba(239, 68, 68, 0.35); }
+.attack-title { font-size: 1.05rem; font-weight: 700; color: var(--text-primary); margin: 0 0 4px; }
+.attack-sub { margin: 0 0 16px; color: var(--text-secondary); font-size: 0.85rem; line-height: 1.5; max-width: 80ch; }
+.attack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.attack-btn {
+  display: flex; flex-direction: column; gap: 6px; text-align: left;
+  padding: 14px; border-radius: 10px; cursor: pointer;
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: var(--text-primary); font: inherit;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+.attack-btn:hover:not(:disabled) { background: rgba(239, 68, 68, 0.14); border-color: var(--red); transform: translateY(-1px); }
+.attack-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.attack-btn:disabled { opacity: 0.5; cursor: wait; }
+.attack-btn-label { font-weight: 700; font-size: 0.92rem; }
+.attack-btn-detail { color: var(--text-secondary); font-size: 0.78rem; line-height: 1.45; }
+.attack-btn-rule { color: var(--text-muted); font-size: 0.75rem; margin-top: auto; }
+.attack-btn-rule code { color: var(--accent); }
+.attack-result {
+  display: none; margin-top: 14px; padding: 12px 14px; border-radius: 8px;
+  font-size: 0.88rem; line-height: 1.5; border: 1px solid var(--border);
+}
+.attack-result.show { display: block; }
+.attack-result.pending { border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.06); }
+.attack-result.ok { border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.07); }
+.attack-result.warn { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.07); }
+.attack-result a { color: var(--accent); margin-left: 4px; white-space: nowrap; }
+.attack-result code { color: var(--accent); }
+.sev-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.4px; }
+.sev-chip-critical { background: var(--red-glow); color: var(--red); }
+.sev-chip-high { background: rgba(249, 115, 22, 0.18); color: #fb923c; }
+.sev-chip-medium { background: rgba(245, 158, 11, 0.16); color: var(--yellow); }
+.sev-chip-low { background: var(--green-glow); color: var(--green); }
+@media (max-width: 640px) {
+  .attack-panel { padding: 16px; }
+  .attack-grid { grid-template-columns: 1fr; }
+}

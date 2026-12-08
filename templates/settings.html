@@ -171,7 +171,7 @@ function checkEnv(){
   fetch('/api/env').then(r=>r.json()).then(checks=>{
     document.getElementById('env-panel').innerHTML=checks.map(c=>`
       <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border); font-size:0.85rem;">
-        <span>${c.name}</span>
+        <span>${esc(c.name)}</span>
         <span class="badge ${c.ok?'badge-success':'badge-danger'}">${c.ok?'AVAILABLE':(c.optional?'UNAVAILABLE (OPTIONAL)':'NOT INSTALLED')}</span>
       </div>`).join('');
   });

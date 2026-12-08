@@ -82,6 +82,7 @@
   <div class="demo-banner" role="note">
     <strong>Live demo · read-only.</strong>
     Every event below is captured live from real file operations that a scripted scenario performs in a sandbox folder on this server.
+    {% if request.path != '/live' %}<a href="/live">Try attacking it yourself →</a>{% endif %}
     <a href="{{ repo_url }}" target="_blank" rel="noopener">Source code ↗</a>
   </div>
   <div class="demo-toast" id="demo-toast" role="status" aria-live="polite">

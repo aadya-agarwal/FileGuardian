@@ -12,6 +12,8 @@ from flask import Blueprint, jsonify, request, Response
 from database import db
 from core import monitor, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking
 from core.policy_engine import refresh_rules_from_db
+from core import demo as demo_scenario
+from core.ratelimit import SlidingWindowLimiter, client_id
 import config
 
 logger = logging.getLogger(__name__)
@@ -519,3 +521,42 @@ def env_check():
 def process_info(pid: int):
     info = process_attribution.get_process_info(pid)
     return jsonify(info)
+
+
+# ─── Demo: visitor-triggered attacks ──────────────────────────────────────────
+# The one write action the public demo allows. Visitors choose from a fixed
+# catalogue by id; there are no paths or parameters to abuse, and both
+# per-visitor and global rate limits apply.
+
+ATTACKS_PER_CLIENT = SlidingWindowLimiter(limit=6, window_secs=60)
+ATTACKS_GLOBAL = SlidingWindowLimiter(limit=40, window_secs=60)
+
+
+@api_bp.route("/demo/attacks")
+def demo_attacks():
+    if not config.DEMO_MODE:
+        return jsonify({"enabled": False, "attacks": []})
+    return jsonify({"enabled": True, "attacks": demo_scenario.available_attacks(),
+                    "limit_per_minute": ATTACKS_PER_CLIENT.limit})
+
+
+@api_bp.route("/demo/simulate/<attack_id>", methods=["POST"])
+def demo_simulate(attack_id: str):
+    if not config.DEMO_MODE:
+        return jsonify({"error": "Attack simulation is only available in demo mode."}), 404
+    if attack_id not in demo_scenario.ATTACKS:
+        return jsonify({"error": "Unknown attack."}), 404
+
+    allowed, retry = ATTACKS_PER_CLIENT.hit(client_id())
+    if allowed:
+        allowed, retry = ATTACKS_GLOBAL.hit("global")
+    if not allowed:
+        resp = jsonify({"error": f"Too many attacks, try again in {retry:.0f}s.", "retry_after": retry})
+        resp.headers["Retry-After"] = str(max(1, int(retry + 0.5)))
+        return resp, 429
+
+    try:
+        result = demo_scenario.simulate(attack_id)
+    except demo_scenario.AttackUnavailable as exc:
+        return jsonify({"error": str(exc)}), 409
+    return jsonify({"ok": True, **result})

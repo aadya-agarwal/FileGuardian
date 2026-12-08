@@ -140,3 +140,134 @@ def test_prune_keeps_newest_events_and_drops_orphan_incidents():
     assert len(remaining) == 10
     assert all("prune_new_" in e["file_path"] for e in remaining)
     assert db.get_incident_detail("INC-PRUNE-TEST") is None
+
+
+# ─── Visitor attack simulator ─────────────────────────────────────────────────
+
+from core import ratelimit                                  # noqa: E402
+from routes import api as api_routes                        # noqa: E402
+
+
+@pytest.fixture
+def limiters():
+    api_routes.ATTACKS_PER_CLIENT.reset()
+    api_routes.ATTACKS_GLOBAL.reset()
+    yield
+    api_routes.ATTACKS_PER_CLIENT.reset()
+    api_routes.ATTACKS_GLOBAL.reset()
+
+
+@pytest.fixture
+def sandbox(monkeypatch):
+    """A prepared demo sandbox (without the self-playing loop), monitored for real."""
+    monkeypatch.setattr(config, "PROTECTED_FILES", list(config.PROTECTED_FILES))
+    monkeypatch.setattr(demo, "CLEANUP_DELAY", 0.5)
+    root = tempfile.mkdtemp(prefix="fg_attack_test_")
+    paths = demo.prepare_sandbox(root)
+    monitor.start_monitoring(root)
+    time.sleep(0.3)
+    yield paths
+    monitor.stop_monitoring()
+    demo._state.update(paths=None, actions=None)
+
+
+def test_attack_catalogue_hidden_outside_demo(client):
+    assert client.get("/api/demo/attacks").get_json() == {"enabled": False, "attacks": []}
+    r = client.post("/api/demo/simulate/drop_key", headers=AUTH)
+    assert r.status_code == 404
+
+
+def test_attack_catalogue_exposes_no_paths(client, demo_on):
+    data = client.get("/api/demo/attacks").get_json()
+    assert data["enabled"] is True
+    ids = {a["id"] for a in data["attacks"]}
+    assert {"tamper_config", "drop_key", "delete_payroll", "burst_access"} <= ids
+    assert ("world_writable" in ids) == config.POSIX_PERMISSIONS
+    for a in data["attacks"]:
+        assert set(a) == {"id", "label", "detail", "rule"}
+
+
+def test_simulate_still_requires_csrf_token(client, demo_on, limiters):
+    assert client.post("/api/demo/simulate/drop_key").status_code == 403
+
+
+def test_simulate_rejects_cross_origin(client, demo_on, limiters):
+    r = client.post("/api/demo/simulate/drop_key", headers={**AUTH, "Origin": "https://evil.example"})
+    assert r.status_code == 403
+
+
+def test_simulate_only_via_post(client, demo_on):
+    assert client.get("/api/demo/simulate/drop_key").status_code == 405
+
+
+def test_unknown_attack_is_rejected(client, demo_on, limiters):
+    assert client.post("/api/demo/simulate/rm_rf_root", headers=AUTH).status_code == 404
+
+
+def test_attack_without_running_sandbox_is_a_clean_error(client, demo_on, limiters):
+    demo._state.update(paths=None, actions=None)
+    r = client.post("/api/demo/simulate/drop_key", headers=AUTH)
+    assert r.status_code == 409
+
+
+def test_attack_is_detected_by_real_pipeline_and_cleaned_up(client, demo_on, limiters, sandbox):
+    with open(sandbox["conf"], encoding="utf-8") as fh:
+        original = fh.read()
+
+    r = client.post("/api/demo/simulate/tamper_config", headers=AUTH)
+    assert r.status_code == 200
+    run = r.get_json()
+    assert run["rule"] == "FIM_HASH_MISMATCH" and run["file_path"] == sandbox["conf"]
+
+    deadline = time.time() + 6
+    hit = None
+    while time.time() < deadline and not hit:
+        monitor.drain(timeout=0.5)
+        alerts = client.get("/api/alerts?limit=50&rule_id=FIM_HASH_MISMATCH").get_json()
+        hit = next((a for a in alerts if a["file_path"] == run["file_path"]
+                    and a["timestamp"] >= run["started_at"] - 0.5), None)
+    assert hit, "tampering was not detected"
+    assert hit["severity"] == "CRITICAL"
+
+    time.sleep(demo.CLEANUP_DELAY + 0.5)        # automatic undo
+    with open(sandbox["conf"], encoding="utf-8") as fh:
+        assert fh.read() == original
+
+
+def test_per_visitor_rate_limit(client, demo_on, limiters, sandbox):
+    codes = [client.post("/api/demo/simulate/drop_key", headers=AUTH).status_code for _ in range(7)]
+    assert codes[:6] == [200] * 6
+    assert codes[6] == 429
+    r = client.post("/api/demo/simulate/drop_key", headers=AUTH)
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
+
+
+def test_visitors_are_limited_separately_but_globally_capped(client, demo_on, limiters, sandbox, monkeypatch):
+    monkeypatch.setattr(api_routes.ATTACKS_GLOBAL, "limit", 8)
+    statuses = []
+    for i in range(10):
+        hdr = {**AUTH, "X-Forwarded-For": f"203.0.113.{i}"}
+        statuses.append(client.post("/api/demo/simulate/drop_key", headers=hdr).status_code)
+    assert statuses.count(200) == 8 and statuses.count(429) == 2
+
+
+def test_client_id_uses_proxy_observed_address(demo_on):
+    with flask_app.test_request_context(headers={"X-Forwarded-For": "6.6.6.6, 198.51.100.7"}):
+        assert ratelimit.client_id() == "198.51.100.7"   # left-most entry is client-supplied
+
+
+def test_sliding_window_expires(monkeypatch):
+    lim = ratelimit.SlidingWindowLimiter(limit=2, window_secs=10)
+    now = [1000.0]
+    monkeypatch.setattr(ratelimit.time, "monotonic", lambda: now[0])
+    assert lim.hit("a")[0] and lim.hit("a")[0]
+    allowed, retry = lim.hit("a")
+    assert not allowed and 0 < retry <= 10
+    now[0] += 10.1
+    assert lim.hit("a")[0]
+
+
+def test_live_page_escapes_event_fields(client, demo_on):
+    html = client.get("/live").get_data(as_text=True)
+    # esc() itself lives in static/js/main.js (loaded on every page); see tests/test_xss.py
+    assert "js/main.js" in html and "${esc(fname)}" in html and "attack-grid" in html
