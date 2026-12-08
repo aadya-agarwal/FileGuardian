@@ -137,32 +137,21 @@ function addRow(ev){
   if(autoScr.checked) window.scrollTo(0,0);
 }
 
-// Fast 1s polling to avoid persistent connection thread locks on dev servers
-let lastEventId = 0;
-
-function pollEvents(){
-  fetch('/api/events?limit=50')
-    .then(r=>r.json())
-    .then(evs=>{
-      sseEl.textContent='● Live (1s poll)';
-      sseEl.className='sse-status sse-connected';
-      // Render newest first if new
-      evs.reverse().forEach(ev=>{
-        if(!ev.id || ev.id > lastEventId){
-          if(ev.id && ev.id > lastEventId) lastEventId = ev.id;
-          addRow(ev);
-        }
-      });
-    })
-    .catch(()=>{
-      sseEl.textContent='⚠ Reconnecting…';
-      sseEl.className='sse-status sse-error';
-    });
-}
-
-// Initial load + interval
-pollEvents();
-setInterval(pollEvents, 1000);
+// Rows arrive from the shared live feed in main.js (one push stream per tab,
+// automatic polling fallback). Show the most recent history first.
+const FEED_LABEL = {
+  streaming:    ['● Live (push)', 'sse-status sse-connected'],
+  polling:      ['● Live (polling every 3 s)', 'sse-status sse-connected'],
+  reconnecting: ['⚠ Reconnecting…', 'sse-status sse-error'],
+  connecting:   ['Connecting…', 'sse-status'],
+};
+fgFeed.onStatus(mode => {
+  const [text, cls] = FEED_LABEL[mode] || FEED_LABEL.connecting;
+  sseEl.textContent = text;
+  sseEl.className = cls;
+});
+fgFeed.subscribe(addRow);
+fgFeed.catchUp();
 
 {% if demo_mode %}
 // ─── Attack simulator (demo mode) ────────────────────────────────────────────

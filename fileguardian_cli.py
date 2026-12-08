@@ -35,6 +35,27 @@ class C:
     WHITE  = "\033[97m"
     DIM    = "\033[2m"
 
+# ─── Output setup ─────────────────────────────────────────────────────────────
+def _configure_output() -> None:
+    """
+    Make output safe and prompt everywhere, not only in an interactive terminal.
+    When stdout is piped or redirected on Windows, Python falls back to the legacy
+    cp1252 encoding, which cannot encode the box-drawing characters used below, so
+    every event display used to raise (and was silently swallowed). Force UTF-8 and
+    flush each line so piped output (logs, CI, `| tee`) appears immediately.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except (AttributeError, ValueError):
+            pass
+
+
+def _use_color(no_color_flag: bool) -> bool:
+    # https://no-color.org: any non-empty NO_COLOR disables colour; so does a non-terminal stdout
+    return not (no_color_flag or os.environ.get("NO_COLOR") or not sys.stdout.isatty())
+
+
 # ─── Suppress logging noise for CLI mode ─────────────────────────────────────
 logging.basicConfig(level=logging.WARNING)
 
@@ -114,17 +135,21 @@ def status_line(watch_dir: str):
 
 
 # ─── Main ─────────────────────────────────────────────────────────────────────
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description="FileGuardian CLI – Real-time file access monitor"
     )
     parser.add_argument("watch_dir", nargs="?",
                         default=config.DEFAULT_WATCH_DIR,
                         help="Directory to monitor (default: ~/FileGuardianDemo)")
-    parser.add_argument("--no-color", action="store_true", help="Disable colors")
-    args = parser.parse_args()
+    parser.add_argument("--no-color", action="store_true",
+                        help="Disable colors (also automatic when output is not a terminal or NO_COLOR is set)")
+    parser.add_argument("--duration", type=float, default=None, metavar="SECONDS",
+                        help="Stop automatically after this many seconds (useful for scripts)")
+    args = parser.parse_args(argv)
 
-    if args.no_color:
+    _configure_output()
+    if not _use_color(args.no_color):
         for attr in vars(C):
             if not attr.startswith("_"):
                 setattr(C, attr, "")
@@ -151,21 +176,30 @@ def main():
         print(f"{C.RED}Failed to start monitoring: {exc}{C.RESET}")
         sys.exit(1)
 
-    # Handle Ctrl+C gracefully
-    def _stop(sig, frame):
+    def _shutdown():
         print(f"\n\n{C.YELLOW}FileGuardian CLI stopping…{C.RESET}")
         monitor.stop_monitoring()
         print(f"\nTotal events: {_event_count} | Suspicious: {_suspicious_count}")
+
+    # Handle Ctrl+C gracefully
+    def _stop(sig, frame):
+        _shutdown()
         sys.exit(0)
 
     signal.signal(signal.SIGINT,  _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    # Keep alive + print status every 30s
-    while True:
-        time.sleep(30)
-        status_line(watch_dir)
+    # Keep alive, print a status line every 30 s, optionally stop after --duration
+    deadline = time.monotonic() + args.duration if args.duration else None
+    next_status = time.monotonic() + 30
+    while deadline is None or time.monotonic() < deadline:
+        time.sleep(0.2)
+        if time.monotonic() >= next_status:
+            status_line(watch_dir)
+            next_status += 30
+    _shutdown()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

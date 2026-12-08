@@ -3,7 +3,7 @@
 **Real-time file monitoring and integrity checking for Linux and Windows.** FileGuardian watches a folder, works out which process touched each file, verifies SHA-256 integrity against an approved baseline, flags suspicious behaviour with a rule engine, and groups related alerts into incidents, all shown live in a web dashboard.
 
 [![CI](https://github.com/aadya-agarwal/FileGuardian/actions/workflows/ci.yml/badge.svg)](https://github.com/aadya-agarwal/FileGuardian/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12-blue)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.14-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)
 ![Docker](https://img.shields.io/badge/docker-ready-2496ED)
 
@@ -148,7 +148,8 @@ Os Project/
 ├── app.py                      # Flask web application entry point & performance sampler
 ├── config.py                   # Central configuration & cross-platform path defaults
 ├── fileguardian_cli.py         # Standalone ANSI color terminal monitoring CLI
-├── requirements.txt            # Python dependencies (flask, watchdog, psutil)
+├── pyproject.toml              # Package metadata and dependencies (single source)
+├── requirements.txt            # Shim: installs the project from pyproject.toml
 ├── setup.sh                    # Automated environment setup script
 ├── analysis_results.md         # Comprehensive engineering report & verification guide
 ├── FileGuardian_Review1.pptx   # Project presentation & architecture slides
@@ -236,7 +237,7 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
 ## 🚀 Getting Started
 
 ### Prerequisites
-* **Python**: 3.9 or higher (CI tests 3.10 and 3.12)
+* **Python**: 3.11 or higher (CI tests 3.11, 3.12 and 3.14)
 * **Operating System**: 
   - Linux (Ubuntu 20.04/22.04/24.04 LTS native or WSL2)
   - Windows (10/11)
@@ -400,7 +401,7 @@ python tests/stress_test_db.py       # 500 concurrent inserts, expects 0 lock er
 python tests/test_live_e2e.py        # real disk tampering against FILEGUARDIAN_WATCH_DIR
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of the above on Ubuntu and Windows with Python 3.10 and 3.12,
+CI (`.github/workflows/ci.yml`) runs all of the above on Ubuntu and Windows with Python 3.11, 3.12 and 3.14,
 then builds the Docker image and smoke-tests it.
 
 | Test Module | Scope |

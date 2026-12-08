@@ -94,6 +94,10 @@ def _require_monitored_path(path: str) -> str:
 
 # ─── SSE Stream ───────────────────────────────────────────────────────────────
 
+SSE_HEARTBEAT_SECS = 15
+SSE_HEARTBEAT_DEMO_SECS = 5
+
+
 @api_bp.route("/stream")
 def event_stream():
     """Server-Sent Events endpoint for live dashboard updates."""
@@ -106,13 +110,16 @@ def event_stream():
 
     # In demo mode streams are recycled; the browser's EventSource reconnects by itself
     deadline = time.monotonic() + config.DEMO_STREAM_SECS if config.DEMO_MODE else None
+    # A closed tab is only noticed when the server next writes to it, so the heartbeat
+    # interval is how long a dead stream keeps its slot. Shorter in the capped demo.
+    heartbeat = SSE_HEARTBEAT_DEMO_SECS if config.DEMO_MODE else SSE_HEARTBEAT_SECS
 
     def generate():
         try:
             yield "retry: 3000\n\n"
             while deadline is None or time.monotonic() < deadline:
                 try:
-                    data = q.get(timeout=15)
+                    data = q.get(timeout=heartbeat)
                     yield f"data: {data}\n\n"
                 except queue.Empty:
                     yield ": heartbeat\n\n"

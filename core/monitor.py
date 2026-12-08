@@ -44,6 +44,7 @@ _observer:        Optional[Observer]      = None
 _audit_monitor:   Optional[AuditMonitor]  = None
 _watch_dir:       str                     = ""
 _event_callbacks: list                    = []   # external listeners (SSE, CLI)
+_failed_callbacks: set                    = set()  # listeners whose failure was already reported
 _event_lock       = threading.Lock()
 
 # Raw events: watchdog thread -> bounded queue -> worker thread.
@@ -339,8 +340,15 @@ def _on_correlated_event(ev: dict):
     for cb in callbacks:
         try:
             cb(ev)
-        except Exception as exc:
-            logger.debug("Event callback error: %s", exc)
+        except Exception:
+            # A failing listener must not break the pipeline, but it must not fail
+            # silently either: full traceback once per listener, then debug level.
+            name = getattr(cb, "__qualname__", repr(cb))
+            if name not in _failed_callbacks:
+                _failed_callbacks.add(name)
+                logger.warning("Event listener %s failed (further failures logged at DEBUG)", name, exc_info=True)
+            else:
+                logger.debug("Event listener %s failed again", name, exc_info=True)
 
     suspicious = ev.get("status") == "SUSPICIOUS"
     logger.log(

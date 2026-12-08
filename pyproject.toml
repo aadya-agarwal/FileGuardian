@@ -11,7 +11,7 @@ name = "fileguardian"
 version = "2.1.0"
 description = "Real-time file access monitoring, process attribution and file integrity monitoring"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
     "flask>=3.0.0",
     "watchdog>=4.0.0",
@@ -35,7 +35,7 @@ addopts = "-ra --ignore=tests/stress_test_db.py --ignore=tests/test_live_e2e.py 
 
 [tool.ruff]
 line-length = 120
-target-version = "py39"
+target-version = "py311"
 extend-exclude = ["data", "logs"]
 
 [tool.ruff.lint]
