@@ -31,6 +31,7 @@ logger = logging.getLogger("fileguardian")
 from flask import Flask
 from routes.api   import api_bp
 from routes.pages import pages_bp
+from routes.auth  import auth_bp
 
 app = Flask(__name__,
             template_folder="templates",
@@ -52,6 +53,7 @@ init_security(app)
 
 app.register_blueprint(api_bp)
 app.register_blueprint(pages_bp)
+app.register_blueprint(auth_bp)
 
 
 # ─── Performance sampler ──────────────────────────────────────────────────────
@@ -100,6 +102,25 @@ def startup():
         logger.info("PUBLIC DEMO MODE: dashboard is read-only")
 
     logger.info("Dashboard -> http://%s:%d", config.FLASK_HOST, config.FLASK_PORT)
+    _announce_setup()
+
+
+def _announce_setup():
+    """First run: print a one-time link for creating the admin account (no default password)."""
+    from core import auth
+    if not auth.setup_needed():
+        return
+    host = "127.0.0.1" if config.FLASK_HOST in ("0.0.0.0", "::") else config.FLASK_HOST
+    url = f"http://{host}:{config.FLASK_PORT}/setup?token={auth.setup_token()}"
+    banner = "=" * 72
+    # Printed (not only logged) so it is visible however logging is configured
+    print("\n".join([
+        "", banner,
+        "  No accounts yet. Create the administrator account here (one-time link):",
+        f"    {url}",
+        "  Or from a terminal:  python scripts/manage_users.py add <name> --role admin",
+        banner, "",
+    ]), flush=True)
 
 
 def shutdown():

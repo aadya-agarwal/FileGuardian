@@ -1,0 +1,50 @@
+{% extends "auth_base.html" %}
+{% block title %}First-time setup{% endblock %}
+
+{% block card %}
+<h1 class="auth-title">Create the administrator account</h1>
+{% if token %}
+<p class="auth-sub">This one-time page creates the first admin. After that, admins add other accounts from <strong>Policy &amp; Settings</strong>.</p>
+<form id="setup-form" class="auth-form" novalidate>
+  <label for="username">Username</label>
+  <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus
+         pattern="[A-Za-z0-9_.\-]{3,32}" />
+  <label for="password">Password <span class="auth-label-hint">(at least 10 characters)</span></label>
+  <input id="password" type="password" autocomplete="new-password" minlength="10" required />
+  <label for="password2">Repeat password</label>
+  <input id="password2" type="password" autocomplete="new-password" minlength="10" required />
+  <button type="submit" class="auth-submit" id="setup-btn">Create account and sign in</button>
+</form>
+{% else %}
+<p class="auth-sub">FileGuardian has no accounts yet. Open the <strong>one-time setup link printed in the server console</strong>
+  when the server started, or create an admin from a terminal:</p>
+<pre class="auth-code">python scripts/manage_users.py add &lt;name&gt; --role admin</pre>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if token %}
+<script>
+  const TOKEN = {{ token|tojson }};
+  // Remove the token from the address bar and browser history once loaded
+  history.replaceState(null, '', '/setup');
+  document.getElementById('setup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = document.getElementById('password').value;
+    if (pw !== document.getElementById('password2').value) { fgShow('The passwords do not match.'); return; }
+    const btn = document.getElementById('setup-btn');
+    btn.disabled = true;
+    fgShow('');
+    try {
+      const r = await fgPost('/api/auth/setup', {token: TOKEN, username: document.getElementById('username').value, password: pw});
+      if (r.ok) { location.assign('/'); return; }
+      fgShow(r.data.error || 'Setup failed.');
+    } catch (err) {
+      fgShow('Could not reach the server.');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>
+{% endif %}
+{% endblock %}

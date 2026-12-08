@@ -1,0 +1,42 @@
+{% extends "auth_base.html" %}
+{% block title %}Sign in{% endblock %}
+
+{% block card %}
+<h1 class="auth-title">Sign in</h1>
+<form id="login-form" class="auth-form" novalidate>
+  <label for="username">Username</label>
+  <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required />
+  <button type="submit" class="auth-submit" id="login-btn">Sign in</button>
+</form>
+<p class="auth-hint">Forgot your password? An administrator can reset it, or run
+  <code>python scripts/manage_users.py passwd &lt;name&gt;</code> on the server.</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const NEXT = {{ next|tojson }};
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('login-btn');
+    btn.disabled = true;
+    fgShow('');
+    try {
+      const r = await fgPost('/api/auth/login', {
+        username: document.getElementById('username').value,
+        password: document.getElementById('password').value,
+        next: NEXT,
+      });
+      if (r.ok) { location.assign(r.data.next || '/'); return; }
+      fgShow(r.data.error || 'Sign-in failed.');
+      document.getElementById('password').value = '';
+      document.getElementById('password').focus();
+    } catch (err) {
+      fgShow('Could not reach the server.');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>
+{% endblock %}

@@ -47,7 +47,7 @@
           <label class="switch">
             <input type="checkbox" id="rule-{{ rule.rule_id }}"
               {% if rule.enabled %}checked{% endif %}
-              onchange="toggleRule('{{ rule.rule_id }}', this.checked)"/>
+              onchange="toggleRule('{{ rule.rule_id }}', this)"/>
             <span class="slider"></span>
           </label>
         </div>
@@ -109,7 +109,7 @@
       <span>🔍 Linux Host Capabilities</span>
       <button class="btn-sm" onclick="checkEnv()">Recheck</button>
     </div>
-    <div class="panel-body" id="env-panel">Loading capability audit…</div>
+    <div class="panel-body" id="env-panel">{% if current_user and current_user.role == 'admin' %}Loading capability audit…{% else %}Visible to administrators only.{% endif %}</div>
   </div>
 
   <div class="panel">
@@ -126,6 +126,49 @@
     </div>
   </div>
 </div>
+
+{% if auth_enabled and current_user %}
+<!-- Dashboard accounts (full width: the table needs room for its action buttons) -->
+<div class="acct-wrap">
+  {% if current_user.role == 'admin' %}
+  <section class="panel" aria-labelledby="accounts-title">
+    <div class="panel-header" id="accounts-title">👥 Dashboard accounts</div>
+    <div class="panel-body">
+      <p class="acct-help"><strong>viewer</strong> can see everything · <strong>analyst</strong> can also triage alerts, incidents and FIM scans · <strong>admin</strong> can also change rules, settings, monitoring and accounts.</p>
+      <table class="data-table acct-table">
+        <thead><tr><th>User</th><th>Role</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody id="acct-tbody"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
+      </table>
+      <form id="acct-add" class="acct-form" autocomplete="off">
+        <h3 class="acct-subtitle">Add an account</h3>
+        <div class="acct-row">
+          <label>Username <input id="acct-name" required pattern="[A-Za-z0-9_.\-]{3,32}" autocapitalize="none" spellcheck="false" /></label>
+          <label>Role
+            <select id="acct-role"><option value="viewer">viewer</option><option value="analyst">analyst</option><option value="admin">admin</option></select>
+          </label>
+          <label>Initial password <input id="acct-pass" type="password" minlength="10" required autocomplete="new-password" /></label>
+          <button type="submit" class="btn-primary">Add</button>
+        </div>
+      </form>
+      <p class="msg" id="acct-msg" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+  {% endif %}
+  <section class="panel acct-mypass" aria-labelledby="mypass-title">
+    <div class="panel-header" id="mypass-title">🔑 Change my password</div>
+    <div class="panel-body">
+      <form id="mypass-form" class="acct-form">
+        <div class="acct-row acct-row-col">
+          <label>Current password <input id="mp-current" type="password" required autocomplete="current-password" /></label>
+          <label>New password (at least 10 characters) <input id="mp-new" type="password" minlength="10" required autocomplete="new-password" /></label>
+          <button type="submit" class="btn-primary">Change password</button>
+        </div>
+      </form>
+      <p class="msg" id="mypass-msg" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
@@ -137,34 +180,40 @@ function showMsg(id, text, ok){
   setTimeout(()=>el.style.display = 'none', 3000);
 }
 
+// Every action reports what the server actually did, not what we hoped it did.
+async function settingsCall(method, url, body){
+  try {
+    const r = await fetch(url, {method, headers: {'Content-Type': 'application/json'},
+                                body: body === undefined ? undefined : JSON.stringify(body)});
+    const data = await r.json().catch(() => ({}));
+    return {ok: r.ok && data.ok !== false, error: data.error || ('Request failed (' + r.status + ')')};
+  } catch (e) { return {ok: false, error: 'Could not reach the server.'}; }
+}
+async function applySetting(body, successText){
+  const res = await settingsCall('POST', '/api/settings', body);
+  showMsg('settings-msg', res.ok ? successText : res.error, res.ok);
+}
 function applyWatchDir(){
-  const dir=document.getElementById('s-watchdir').value.trim();
-  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({watch_dir:dir})})
-    .then(r=>r.json()).then(d=>showMsg('settings-msg','Watch directory updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+  applySetting({watch_dir: document.getElementById('s-watchdir').value.trim()}, 'Watch directory updated.');
 }
 function applyThreshold(){
-  const t=parseInt(document.getElementById('s-threshold').value);
-  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repeated_access_threshold:t})})
-    .then(r=>r.json()).then(d=>showMsg('settings-msg','Threshold updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+  applySetting({repeated_access_threshold: parseInt(document.getElementById('s-threshold').value)}, 'Threshold updated.');
 }
 function applyExts(){
-  const exts=document.getElementById('s-exts').value.split(',').map(s=>s.trim()).filter(Boolean);
-  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({protected_extensions:exts})})
-    .then(r=>r.json()).then(d=>showMsg('settings-msg','Extensions updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+  applySetting({protected_extensions: document.getElementById('s-exts').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Extensions updated.');
 }
 function applyUsers(){
-  const users=document.getElementById('s-users').value.split(',').map(s=>s.trim()).filter(Boolean);
-  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unauthorized_users:users})})
-    .then(r=>r.json()).then(d=>showMsg('settings-msg','Users blocklist updated.',d.ok)).catch(e=>showMsg('settings-msg','Error: '+e,false));
+  applySetting({unauthorized_users: document.getElementById('s-users').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Users blocklist updated.');
 }
 
-function toggleRule(ruleId, enabled){
-  fetch('/api/rules/'+ruleId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:enabled?1:0})});
+async function toggleRule(ruleId, checkbox){
+  const res = await settingsCall('PUT', '/api/rules/' + encodeURIComponent(ruleId), {enabled: checkbox.checked ? 1 : 0});
+  if (!res.ok) checkbox.checked = !checkbox.checked;     // refused: put the switch back
 }
-function updateThreshold(ruleId){
-  const val=parseInt(document.getElementById('thr-'+ruleId).value);
-  fetch('/api/rules/'+ruleId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:1,threshold:val})})
-    .then(()=>alert('Threshold updated for '+ruleId));
+async function updateThreshold(ruleId){
+  const val = parseInt(document.getElementById('thr-' + ruleId).value);
+  const res = await settingsCall('PUT', '/api/rules/' + encodeURIComponent(ruleId), {enabled: 1, threshold: val});
+  showMsg('settings-msg', res.ok ? 'Threshold updated for ' + ruleId + '.' : res.error, res.ok);
 }
 
 function checkEnv(){
@@ -176,19 +225,17 @@ function checkEnv(){
       </div>`).join('');
   });
 }
-{% if not demo_mode %}checkEnv();{% endif %}
+{% if not demo_mode and current_user and current_user.role == 'admin' %}checkEnv();{% endif %}
 
-function startMonitor(){
-  fetch('/api/monitor/start',{method:'POST'}).then(r=>r.json()).then(d=>{
-    document.getElementById('monitor-ctrl-msg').textContent=d.ok?'Monitor running':'Failed: '+d.error;
-    updateMonitorStatus();
-  });
+async function startMonitor(){
+  const res = await settingsCall('POST', '/api/monitor/start');
+  document.getElementById('monitor-ctrl-msg').textContent = res.ok ? 'Monitor running' : res.error;
+  updateMonitorStatus();
 }
-function stopMonitor(){
-  fetch('/api/monitor/stop',{method:'POST'}).then(r=>r.json()).then(d=>{
-    document.getElementById('monitor-ctrl-msg').textContent='Monitor stopped';
-    updateMonitorStatus();
-  });
+async function stopMonitor(){
+  const res = await settingsCall('POST', '/api/monitor/stop');
+  document.getElementById('monitor-ctrl-msg').textContent = res.ok ? 'Monitor stopped' : res.error;
+  updateMonitorStatus();
 }
 function updateMonitorStatus(){
   fetch('/api/monitor/status').then(r=>r.json()).then(d=>{
@@ -196,5 +243,78 @@ function updateMonitorStatus(){
   });
 }
 updateMonitorStatus();
+{% if auth_enabled and current_user %}
+// ─── Accounts ────────────────────────────────────────────────────────────────
+const ME = {{ current_user.username|tojson }};
+function acctMsg(id, text, ok){ const el = document.getElementById(id); el.textContent = text; el.style.color = ok ? 'var(--green)' : 'var(--red)'; }
+async function acctCall(method, url, body){
+  const r = await fetch(url, {method, headers: {'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('Request failed (' + r.status + ')'));
+  return data;
+}
+
+{% if current_user.role == 'admin' %}
+function fmtTime(t){ return t ? new Date(t * 1000).toLocaleString() : 'never'; }
+async function loadAccounts(){
+  const tbody = document.getElementById('acct-tbody');
+  try {
+    const users = await acctCall('GET', '/api/users');
+    tbody.innerHTML = users.map(u => `<tr data-user="${esc(u.username)}">
+      <td>${esc(u.username)}${u.username === ME ? ' <span class="acct-you">(you)</span>' : ''}</td>
+      <td><select class="acct-role-select" aria-label="Role for ${esc(u.username)}" ${u.username === ME ? 'disabled' : ''}>
+        ${['viewer','analyst','admin'].map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}
+      </select></td>
+      <td>${esc(fmtTime(u.last_login_at))}</td>
+      <td class="acct-actions">
+        <button type="button" class="btn-sm acct-reset">Reset password</button>
+        ${u.username === ME ? '' : '<button type="button" class="btn-sm acct-delete">Delete</button>'}
+      </td></tr>`).join('');
+  } catch (e) { tbody.innerHTML = `<tr><td colspan="4" class="empty">${esc(e.message)}</td></tr>`; }
+}
+document.getElementById('acct-tbody').addEventListener('change', async (e) => {
+  if (!e.target.classList.contains('acct-role-select')) return;
+  const name = e.target.closest('tr').dataset.user;
+  try { await acctCall('PUT', '/api/users/' + encodeURIComponent(name), {role: e.target.value});
+        acctMsg('acct-msg', `${name} is now ${e.target.value}; their other sessions were signed out.`, true); }
+  catch (err) { acctMsg('acct-msg', err.message, false); }
+  loadAccounts();
+});
+document.getElementById('acct-tbody').addEventListener('click', async (e) => {
+  const tr = e.target.closest('tr'); if (!tr) return;
+  const name = tr.dataset.user;
+  if (e.target.classList.contains('acct-delete')) {
+    if (!confirm(`Delete the account "${name}"? This cannot be undone.`)) return;
+    try { await acctCall('DELETE', '/api/users/' + encodeURIComponent(name)); acctMsg('acct-msg', `Deleted ${name}.`, true); }
+    catch (err) { acctMsg('acct-msg', err.message, false); }
+    loadAccounts();
+  } else if (e.target.classList.contains('acct-reset')) {
+    const pw = prompt(`New password for ${name} (at least 10 characters):`);
+    if (!pw) return;
+    try { await acctCall('PUT', '/api/users/' + encodeURIComponent(name), {password: pw});
+          acctMsg('acct-msg', `Password for ${name} reset; their sessions were signed out.`, true); }
+    catch (err) { acctMsg('acct-msg', err.message, false); }
+  }
+});
+document.getElementById('acct-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = {username: document.getElementById('acct-name').value.trim(),
+                role: document.getElementById('acct-role').value,
+                password: document.getElementById('acct-pass').value};
+  try { await acctCall('POST', '/api/users', body);
+        acctMsg('acct-msg', `Added ${body.username} (${body.role}).`, true); e.target.reset(); loadAccounts(); }
+  catch (err) { acctMsg('acct-msg', err.message, false); }
+});
+loadAccounts();
+{% endif %}
+
+document.getElementById('mypass-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await acctCall('PUT', '/api/auth/password', {current_password: document.getElementById('mp-current').value,
+                                                      new_password: document.getElementById('mp-new').value});
+        acctMsg('mypass-msg', 'Password changed. Your other sessions were signed out.', true); e.target.reset(); }
+  catch (err) { acctMsg('mypass-msg', err.message, false); }
+});
+{% endif %}
 </script>
 {% endblock %}

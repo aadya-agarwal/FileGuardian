@@ -21,8 +21,20 @@
 ```bash
 git clone https://github.com/aadya-agarwal/FileGuardian.git && cd FileGuardian
 pip install -e .
-python app.py          # open http://127.0.0.1:5000, then change files in ~/FileGuardianDemo
+python app.py          # first run prints a one-time setup link for creating the admin account
 ```
+
+Open the setup link printed in the console, create the administrator account, then change files in `~/FileGuardianDemo` and watch them appear.
+
+### Accounts and roles
+
+Sign-in is on by default; there is no default password. Roles: **viewer** (read everything), **analyst** (also triage alerts and incidents, run FIM scans), **admin** (also rules, settings, monitoring, baselines and accounts). Admins manage accounts under **Policy & Settings**, or from a terminal:
+
+```bash
+python scripts/manage_users.py add alice --role analyst
+```
+
+Set `FILEGUARDIAN_SECURE_COOKIES=1` when serving over HTTPS. `FILEGUARDIAN_AUTH=off` disables sign-in (only for a private, single-user machine).
 
 ### Run the self-playing demo
 
@@ -436,7 +448,8 @@ served by waitress instead of the Flask development server.
 2. **CSRF protection**: Every state-changing API request (POST/PUT/DELETE) must carry an `X-CSRF-Token` header. The dashboard adds it automatically; a third-party web page cannot, so it cannot silently stop monitoring or disable rules.
 3. **DNS-rebinding and cross-origin protection**: Requests whose `Host` is not a loopback name (or listed in `FILEGUARDIAN_ALLOWED_HOSTS`) are rejected, as are state-changing requests with a foreign `Origin`.
 4. **Path restriction**: File and directory inspection endpoints only accept paths inside monitored directories.
-5. **Per-install secret**: The secret key is generated randomly on first start and stored in `data/.secret_key` (never committed).
+5. **Authentication and roles**: scrypt-hashed passwords, rate-limited sign-in (per client and per account), uniform errors for unknown users, HttpOnly/SameSite session cookies that are replaced at sign-in, sessions ended on password or role change, default-deny role checks enforced centrally on every request, and audit entries that record the signed-in account rather than a name from the request.
+6. **Per-install secret**: The secret key is generated randomly on first start and stored in `data/.secret_key` (never committed).
 6. **CSV Formula Injection (CWE-1236)**: Exported CSV fields starting with `=`, `+`, `-`, `@`, `	`, `
 ` are prefixed with `'`.
 7. **Non-blocking pipeline**: The watchdog thread only enqueues events. Attribution, hashing, policy evaluation and DB writes run on worker threads; if the bounded queue overflows, dropped events are counted and reported in `/api/performance` rather than lost silently.

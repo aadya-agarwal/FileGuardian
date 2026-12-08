@@ -5,6 +5,7 @@ Directly tests and records PASS / FAIL / BLOCKED for all 17 minimum verification
 specified in Section 11 of the system specifications.
 """
 import os
+os.environ.setdefault("FILEGUARDIAN_AUTH", "off")   # feature checks run without signing in
 import sys
 import time
 import json

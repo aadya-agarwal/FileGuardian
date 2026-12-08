@@ -12,6 +12,7 @@ Tests real filesystem activity:
 9. Incident grouping and forensic timeline creation
 """
 import os
+os.environ.setdefault("FILEGUARDIAN_AUTH", "off")   # feature checks run without signing in
 import sys
 import time
 import logging

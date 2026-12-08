@@ -268,6 +268,20 @@ def init_db():
                 # Run migrations on existing events table
                 _apply_migrations(conn)
 
+                # Dashboard accounts (passwords are stored only as salted scrypt hashes).
+                # session_version is bumped on password/role change to log out old sessions.
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS users (
+                        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+                        password_hash   TEXT    NOT NULL,
+                        role            TEXT    NOT NULL CHECK (role IN ('viewer', 'analyst', 'admin')),
+                        created_at      REAL    NOT NULL,
+                        last_login_at   REAL,
+                        session_version INTEGER NOT NULL DEFAULT 1
+                    )
+                """)
+
                 # Seed policy rules including new FIM rules
                 rules = [
                     ("PROTECTED_DELETE",    "Protected file deleted",                                1, None),
@@ -898,3 +912,72 @@ def prune_old_data(keep_events: int = 2000, keep_perf: int = 2000) -> int:
         if prow:
             deleted += conn.execute("DELETE FROM perf_samples WHERE id <= ?", (prow[0],)).rowcount
         return deleted
+
+
+
+# ─── Users ────────────────────────────────────────────────────────────────────
+
+_USER_PUBLIC_COLS = "id, username, role, created_at, last_login_at"
+
+
+def count_users() -> int:
+    with get_read_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def count_admins() -> int:
+    with get_read_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
+
+
+def get_user(username: str) -> Optional[dict]:
+    """Full row including password_hash; for authentication only."""
+    with get_read_db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_id(user_id: int) -> Optional[dict]:
+    with get_read_db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_users() -> list:
+    """Public fields only: never returns password hashes."""
+    with get_read_db() as conn:
+        return [dict(r) for r in conn.execute(f"SELECT {_USER_PUBLIC_COLS} FROM users ORDER BY username")]
+
+
+def create_user(username: str, password_hash: str, role: str) -> int:
+    with get_write_db() as conn:
+        cur = conn.execute(
+            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+            (username, password_hash, role, time.time()),
+        )
+        return cur.lastrowid
+
+
+def update_user(username: str, password_hash: str = None, role: str = None) -> bool:
+    """Change password and/or role; bumps session_version so existing sessions end."""
+    sets, args = [], []
+    if password_hash is not None:
+        sets.append("password_hash=?"); args.append(password_hash)
+    if role is not None:
+        sets.append("role=?"); args.append(role)
+    if not sets:
+        return False
+    sets.append("session_version=session_version+1")
+    with get_write_db() as conn:
+        cur = conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE username=?", (*args, username))
+        return cur.rowcount > 0
+
+
+def delete_user(username: str) -> bool:
+    with get_write_db() as conn:
+        return conn.execute("DELETE FROM users WHERE username=?", (username,)).rowcount > 0
+
+
+def record_login(user_id: int) -> None:
+    with get_write_db() as conn:
+        conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (time.time(), user_id))

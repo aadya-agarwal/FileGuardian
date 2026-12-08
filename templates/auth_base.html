@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>{% block title %}Sign in{% endblock %} – FileGuardian</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
+</head>
+<body class="auth-body">
+  <main class="auth-card">
+    <div class="auth-brand"><span aria-hidden="true">🛡</span> FileGuardian</div>
+    {% block card %}{% endblock %}
+    <p class="auth-msg" id="auth-msg" role="alert" aria-live="assertive"></p>
+  </main>
+  <script>
+    // Shared helper: JSON request with the CSRF header the server requires
+    async function fgPost(url, body) {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json',
+                  'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      return {ok: resp.ok, status: resp.status, data};
+    }
+    function fgShow(msg) {
+      const el = document.getElementById('auth-msg');
+      el.textContent = msg;               // textContent: never interpreted as HTML
+      el.classList.toggle('show', !!msg);
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

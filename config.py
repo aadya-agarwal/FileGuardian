@@ -70,6 +70,15 @@ ALLOWED_HOSTS = {h.strip().lower() for h in _env("ALLOWED_HOSTS", "").split(",")
 if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
     ALLOWED_HOSTS.add(os.environ["RENDER_EXTERNAL_HOSTNAME"].lower())
 
+# ─── Authentication ───────────────────────────────────────────────────────────
+# On by default: the dashboard can stop monitoring and change rules, so it must not
+# be usable by whoever can reach the port. Tests and the read-only public demo
+# turn it off (the demo serves anonymous visitors as viewers).
+AUTH_ENABLED   = _env("AUTH", "on").strip().lower() not in ("off", "0", "false", "no")
+SESSION_HOURS  = int(_env("SESSION_HOURS", 12))
+# Set to 1 when served over HTTPS so the session cookie is never sent in clear text
+SECURE_COOKIES = _env("SECURE_COOKIES", "0") == "1"
+
 # ─── Public demo mode ─────────────────────────────────────────────────────────
 # Read-only dashboard + scripted scenario of real file operations in the watch folder.
 DEMO_MODE        = _env("DEMO_MODE", "0") == "1"

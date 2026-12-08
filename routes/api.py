@@ -13,6 +13,7 @@ from database import db
 from core import monitor, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking
 from core.policy_engine import refresh_rules_from_db
 from core import demo as demo_scenario
+from core import auth
 from core.ratelimit import SlidingWindowLimiter, client_id
 import config
 
@@ -202,7 +203,7 @@ def acknowledge_alert(event_id: int):
     if status not in ALERT_STATUSES:
         raise BadRequest(f"status must be one of {sorted(ALERT_STATUSES)}")
     notes = str(data.get("notes", ""))[:2000]
-    user = data.get("user", "admin")
+    user = auth.actor()        # never trust a name sent in the request body
     if db.acknowledge_event(event_id, ack_by=user, status=status, notes=notes):
         return jsonify({"ok": True, "event_id": event_id, "status": status})
     return jsonify({"error": "Acknowledgement failed"}), 500
@@ -229,7 +230,7 @@ def init_fim_baseline():
     data = request.get_json(silent=True) or {}
     path = _require_monitored_path(data.get("path") or monitor.get_watch_dir() or config.DEFAULT_WATCH_DIR)
     recursive = bool(data.get("recursive", True))
-    user = data.get("user", "admin")
+    user = auth.actor()        # never trust a name sent in the request body
 
     result = fim.add_to_baseline(path, admin_user=user, recursive=recursive)
     return jsonify(result)
@@ -241,7 +242,7 @@ def delete_fim_baseline():
     path = data.get("path") or request.args.get("path")
     if not path:
         return jsonify({"error": "Path required"}), 400
-    user = data.get("user", "admin")
+    user = auth.actor()        # never trust a name sent in the request body
     ok = fim.remove_from_baseline(path, admin_user=user)
     return jsonify({"ok": ok, "path": path})
 
@@ -284,6 +285,8 @@ def update_incident_status(incident_id: str):
     if new_status not in INCIDENT_STATUSES:
         raise BadRequest(f"status must be one of {sorted(INCIDENT_STATUSES)}")
     ok = db.update_incident_status(incident_id, new_status)
+    if ok:
+        db.add_policy_audit_log("INCIDENT_STATUS", incident_id, "", new_status, user=auth.actor())
     return jsonify({"ok": ok, "incident_id": incident_id, "status": new_status})
 
 
@@ -382,7 +385,7 @@ def update_rule(rule_id: str):
         threshold = _int(threshold, "threshold", 10, 1, 100_000)
     db.update_rule(rule_id, enabled, threshold)
     refresh_rules_from_db()
-    db.add_policy_audit_log("RULE_UPDATE", rule_id, "", f"enabled={enabled}, threshold={threshold}")
+    db.add_policy_audit_log("RULE_UPDATE", rule_id, "", f"enabled={enabled}, threshold={threshold}", user=auth.actor())
     return jsonify({"ok": True})
 
 
@@ -394,7 +397,7 @@ def get_policy_config():
 @api_bp.route("/policy/config", methods=["POST"])
 def update_policy_config():
     data = request.get_json(silent=True) or {}
-    user = str(data.get("user", "admin"))[:64]
+    user = auth.actor()        # the request body's "user" field is ignored
     allowed = {"repeated_access_threshold", "protected_files", "protected_extensions",
                "approved_processes", "unauthorized_users"}
     unknown = set(data) - allowed - {"user"}
@@ -439,19 +442,19 @@ def update_settings():
     if "repeated_access_threshold" in data:
         t = _int(data["repeated_access_threshold"], "repeated_access_threshold", 10, 1, 100_000)
         config.REPEATED_ACCESS_THRESHOLD = t
-        db.set_policy_config("repeated_access_threshold", t)
+        db.set_policy_config("repeated_access_threshold", t, user=auth.actor())
     if "protected_files" in data:
         config.PROTECTED_FILES = data["protected_files"]
-        db.set_policy_config("protected_files", data["protected_files"])
+        db.set_policy_config("protected_files", data["protected_files"], user=auth.actor())
     if "protected_extensions" in data:
         config.PROTECTED_EXTENSIONS = data["protected_extensions"]
-        db.set_policy_config("protected_extensions", data["protected_extensions"])
+        db.set_policy_config("protected_extensions", data["protected_extensions"], user=auth.actor())
     if "approved_processes" in data:
         config.APPROVED_PROCESSES = data["approved_processes"]
-        db.set_policy_config("approved_processes", data["approved_processes"])
+        db.set_policy_config("approved_processes", data["approved_processes"], user=auth.actor())
     if "unauthorized_users" in data:
         config.UNAUTHORIZED_USERS = data["unauthorized_users"]
-        db.set_policy_config("unauthorized_users", data["unauthorized_users"])
+        db.set_policy_config("unauthorized_users", data["unauthorized_users"], user=auth.actor())
     if "watch_dir" in data:
         monitor.stop_monitoring()
         monitor.start_monitoring(data["watch_dir"])

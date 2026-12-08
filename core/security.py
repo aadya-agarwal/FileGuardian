@@ -12,15 +12,20 @@ Threats addressed:
     API responses. Requests are rejected unless the Host header is a loopback
     name (or explicitly allowed via FILEGUARDIAN_ALLOWED_HOSTS).
   * Cross-origin form posts: a present-but-foreign Origin header is rejected.
+  * Unauthorised use: every request is checked against the role it needs
+    (core/auth.py, default-deny); signed-out API calls get 401, pages redirect
+    to the login page.
 """
 import hmac
 import hashlib
 import logging
-from urllib.parse import urlsplit
+from datetime import timedelta
+from urllib.parse import urlsplit, quote
 
-from flask import Flask, request, jsonify, abort
+from flask import Flask, request, jsonify, abort, redirect
 
 import config
+from core import auth
 
 logger = logging.getLogger(__name__)
 
@@ -59,12 +64,43 @@ def origin_allowed(origin: str, host_header: str) -> bool:
     return urlsplit(origin).netloc.lower() == (host_header or "").lower()
 
 
+def safe_next(target: str) -> str:
+    """Only allow redirects to a path on this site (no open redirects like //evil.com)."""
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return "/"
+    return target
+
+
+def _unauthenticated():
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Sign in required.", "login": "/login"}), 401
+    if auth.setup_needed():
+        return redirect("/setup")
+    nxt = request.full_path.rstrip("?") if request.query_string else request.path
+    return redirect("/login?next=" + quote(safe_next(nxt), safe="/"))
+
+
+def _forbidden(user: dict, needed: str):
+    logger.info("Denied %s %s for %s (role %s, needs %s)",
+                request.method, request.path, user["username"], user["role"], needed)
+    return jsonify({"error": f"Your role ({user['role']}) cannot do this; it needs {needed}."}), 403
+
+
 def init_security(app: Flask) -> None:
     app.jinja_env.globals["csrf_token"] = csrf_token
+    app.config.update(
+        SESSION_COOKIE_NAME="fg_session",
+        SESSION_COOKIE_HTTPONLY=True,            # not readable by page scripts
+        SESSION_COOKIE_SAMESITE="Lax",           # not sent on cross-site POSTs
+        SESSION_COOKIE_SECURE=config.SECURE_COOKIES,
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=config.SESSION_HOURS),
+    )
 
     @app.context_processor
-    def _demo_context():
-        return {"demo_mode": config.DEMO_MODE, "repo_url": config.REPO_URL}
+    def _template_context():
+        return {"demo_mode": config.DEMO_MODE, "repo_url": config.REPO_URL,
+                "auth_enabled": config.AUTH_ENABLED and not config.DEMO_MODE,
+                "current_user": auth.current_user()}
 
     @app.route("/healthz")
     def _healthz():
@@ -89,17 +125,25 @@ def init_security(app: Flask) -> None:
             if request.path.startswith(DEMO_BLOCKED_PREFIXES):
                 return jsonify({"error": "Disabled in the public demo."}), 403
 
-        if request.method in SAFE_METHODS:
-            return None
+        if request.method not in SAFE_METHODS:
+            if not origin_allowed(request.headers.get("Origin", ""), request.host):
+                logger.warning("Rejected cross-origin %s %s from %r",
+                               request.method, request.path, request.headers.get("Origin"))
+                return jsonify({"error": "cross-origin request rejected"}), 403
 
-        if not origin_allowed(request.headers.get("Origin", ""), request.host):
-            logger.warning("Rejected cross-origin %s %s from %r",
-                           request.method, request.path, request.headers.get("Origin"))
-            return jsonify({"error": "cross-origin request rejected"}), 403
+            token = request.headers.get(CSRF_HEADER, "")
+            if not hmac.compare_digest(token, csrf_token()):
+                return jsonify({"error": f"missing or invalid {CSRF_HEADER} header"}), 403
 
-        token = request.headers.get(CSRF_HEADER, "")
-        if not hmac.compare_digest(token, csrf_token()):
-            return jsonify({"error": f"missing or invalid {CSRF_HEADER} header"}), 403
+        # Authorisation (the public demo serves anonymous visitors as viewers instead)
+        if config.AUTH_ENABLED and not config.DEMO_MODE:
+            needed = auth.required_role(request.method, request.path)
+            if needed:
+                user = auth.current_user()
+                if user is None:
+                    return _unauthenticated()
+                if not auth.has_role(user, needed):
+                    return _forbidden(user, needed)
         return None
 
     @app.after_request
@@ -107,4 +151,6 @@ def init_security(app: Flask) -> None:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
+        if request.path.startswith("/api/") and config.AUTH_ENABLED:
+            resp.headers.setdefault("Cache-Control", "no-store")   # never cache account-scoped data
         return resp

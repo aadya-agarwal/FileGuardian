@@ -193,7 +193,9 @@ class TestFileGuardianV2Features(unittest.TestCase):
         # Check DB update
         ev_updated = db.get_event_by_id(event_id)
         self.assertEqual(ev_updated["ack_status"], "ACKNOWLEDGED")
-        self.assertEqual(ev_updated["ack_by"], "sec_analyst_1")
+        # The "user" sent in the request body is ignored: the audit trail records the
+        # authenticated identity ("local" here, since feature tests run with auth off).
+        self.assertEqual(ev_updated["ack_by"], "local")
 
         # Check audit trail
         history = db.get_acknowledgement_history(event_id=event_id)

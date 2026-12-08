@@ -4,6 +4,7 @@ Spawns 10 concurrent worker threads inserting 500 total events while 5 reader th
 simultaneously query stats and event logs. Verifies ZERO database lock errors.
 """
 import os
+os.environ.setdefault("FILEGUARDIAN_AUTH", "off")   # feature checks run without signing in
 import sys
 import time
 import threading
