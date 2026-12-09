@@ -74,6 +74,31 @@ def test_change_right_after_start_is_not_lost(slow_observer):
     assert _recorded(name), "a change made right after start_monitoring() was lost"
 
 
+def test_events_arrive_quickly():
+    """
+    A change must be recorded well under a second after it happens. watchdog 7 on
+    Windows batches events for ~1 s by default (and merges repeats within a batch),
+    which broke detection timing; this guards the version pin in pyproject.toml.
+    """
+    db.init_db()
+    root = tempfile.mkdtemp(prefix="fg_latency_")
+    try:
+        assert monitor.start_monitoring(root)
+        name = f"latency_{time.time_ns()}.txt"
+        started = time.monotonic()
+        with open(os.path.join(root, name), "w") as fh:
+            fh.write("x")
+        while time.monotonic() - started < 5:
+            if any(name in e["file_path"] for e in db.get_events(limit=50)):
+                break
+            time.sleep(0.02)
+        elapsed = time.monotonic() - started
+    finally:
+        monitor.stop_monitoring()
+    # 150 ms de-duplication window + processing; ~1.15 s here would mean OS events are being batched
+    assert elapsed < 0.9, f"event took {elapsed:.2f} s to be recorded"
+
+
 def test_start_monitoring_reports_readiness():
     db.init_db()
     root = tempfile.mkdtemp(prefix="fg_ready_ok_")
