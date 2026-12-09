@@ -450,11 +450,11 @@ served by waitress instead of the Flask development server.
 4. **Path restriction**: File and directory inspection endpoints only accept paths inside monitored directories.
 5. **Authentication and roles**: scrypt-hashed passwords, rate-limited sign-in (per client and per account), uniform errors for unknown users, HttpOnly/SameSite session cookies that are replaced at sign-in, sessions ended on password or role change, default-deny role checks enforced centrally on every request, and audit entries that record the signed-in account rather than a name from the request.
 6. **Per-install secret**: The secret key is generated randomly on first start and stored in `data/.secret_key` (never committed).
-6. **CSV Formula Injection (CWE-1236)**: Exported CSV fields starting with `=`, `+`, `-`, `@`, `	`, `
-` are prefixed with `'`.
-7. **Non-blocking pipeline**: The watchdog thread only enqueues events. Attribution, hashing, policy evaluation and DB writes run on worker threads; if the bounded queue overflows, dropped events are counted and reported in `/api/performance` rather than lost silently.
-8. **Database Concurrency**: SQLite WAL mode, `busy_timeout`, and a re-entrant write lock prevent `database is locked` errors under bursts.
-9. **Memory**: SHA-256 hashing streams 64 KB blocks; the repeated-access tracker prunes old entries so memory is bounded by recently active files.
+7. **CSV Formula Injection (CWE-1236)**: Exported CSV fields starting with `=`, `+`, `-`, `@`, `\t` or `\r` are prefixed with `'`.
+8. **No missed first changes**: starting monitoring (or switching folders) only reports success once the OS watch is confirmed live. FileGuardian briefly writes a hidden `.fileguardian-probe-*` file into the folder, waits until it sees it, then deletes it; probes are never recorded. On a read-only folder it falls back to a short wait.
+9. **Non-blocking pipeline**: The watchdog thread only enqueues events. Attribution, hashing, policy evaluation and DB writes run on worker threads; if the bounded queue overflows, dropped events are counted and reported in `/api/performance` rather than lost silently.
+10. **Database Concurrency**: SQLite WAL mode, `busy_timeout`, and a re-entrant write lock prevent `database is locked` errors under bursts.
+11. **Memory**: SHA-256 hashing streams 64 KB blocks; the repeated-access tracker prunes old entries so memory is bounded by recently active files.
 
 ### Known limitations
 

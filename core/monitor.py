@@ -105,6 +105,9 @@ class _FileGuardianHandler(FileSystemEventHandler):
             return   # opened/closed notifications carry no change
         path = getattr(watchdog_ev, "dest_path", None) or watchdog_ev.src_path
         abs_path = os.path.abspath(path)
+        if os.path.basename(abs_path).startswith(PROBE_PREFIX):
+            _note_probe(abs_path)          # readiness handshake: never recorded as an event
+            return
         if _is_internal_path(abs_path):
             return
         try:
@@ -374,8 +377,61 @@ def remove_event_callback(cb: Callable[[dict], None]):
 
 # ─── Start / Stop ─────────────────────────────────────────────────────────────
 
-def start_monitoring(watch_dir: str = None):
-    """Start (or retarget) the watchdog and auditd monitors on watch_dir."""
+# ─── Watch readiness ──────────────────────────────────────────────────────────
+# Observer.start()/schedule() return before the watchdog thread has registered the
+# watch with the OS. On slow machines that took well over 300 ms, and changes made
+# in that window were silently lost. start_monitoring() therefore writes a hidden
+# probe file into the folder and waits until the handler actually sees it.
+
+PROBE_PREFIX = ".fileguardian-probe-"
+_probe_lock = threading.Lock()
+_probe_waiters: dict = {}            # probe path -> threading.Event
+
+
+def _note_probe(path: str) -> None:
+    with _probe_lock:
+        waiter = _probe_waiters.get(path)
+    if waiter:
+        waiter.set()
+
+
+def _wait_until_watching(directory: str, timeout: float) -> bool:
+    """True once the watch on `directory` is confirmed live; False if it could not be confirmed."""
+    probe = os.path.join(directory, f"{PROBE_PREFIX}{os.getpid()}-{time.monotonic_ns()}")
+    seen = threading.Event()
+    with _probe_lock:
+        _probe_waiters[probe] = seen
+    started = time.monotonic()
+    try:
+        while time.monotonic() - started < timeout:
+            try:
+                with open(probe, "w") as fh:          # each write is a fresh change to notice
+                    fh.write("fileguardian readiness probe")
+            except OSError as exc:
+                # e.g. a read-only mount: cannot confirm, so give the watcher a moment instead
+                logger.info("Cannot write a readiness probe in %s (%s); waiting briefly instead", directory, exc)
+                time.sleep(0.5)
+                return False
+            if seen.wait(0.1):
+                logger.debug("Watch on %s live after %.0f ms", directory, (time.monotonic() - started) * 1000)
+                return True
+        logger.warning("Watch on %s not confirmed within %.1f s; the first changes may be missed", directory, timeout)
+        return False
+    finally:
+        with _probe_lock:
+            _probe_waiters.pop(probe, None)
+        try:
+            os.remove(probe)
+        except OSError:
+            pass
+
+
+def start_monitoring(watch_dir: str = None, wait_ready: bool = True, ready_timeout: float = 5.0) -> bool:
+    """
+    Start (or retarget) the watchdog and auditd monitors on watch_dir.
+    Returns True once the watch is confirmed live (see _wait_until_watching),
+    False if that could not be confirmed (e.g. read-only folder).
+    """
     global _observer, _audit_monitor, _watch_dir
     new_dir = os.path.abspath(os.path.expanduser(watch_dir or config.DEFAULT_WATCH_DIR))
 
@@ -384,6 +440,7 @@ def start_monitoring(watch_dir: str = None):
     policy_engine.refresh_rules_from_db()
     _ensure_worker()
 
+    changed = True
     if _observer and _observer.is_alive():
         if new_dir != _watch_dir:
             # Previously only the name changed while the observer kept watching the
@@ -391,6 +448,8 @@ def start_monitoring(watch_dir: str = None):
             _observer.unschedule_all()
             _observer.schedule(_FileGuardianHandler(), new_dir, recursive=config.WATCH_RECURSIVE)
             logger.info("FileGuardian watch moved %s -> %s", _watch_dir, new_dir)
+        else:
+            changed = False              # already watching this folder
     else:
         _observer = Observer()
         _observer.schedule(_FileGuardianHandler(), new_dir, recursive=config.WATCH_RECURSIVE)
@@ -401,6 +460,10 @@ def start_monitoring(watch_dir: str = None):
     if IS_LINUX and (not _audit_monitor or not _audit_monitor.running):
         _audit_monitor = AuditMonitor()
         _audit_monitor.start(_on_audit_event)
+
+    if not wait_ready or not changed:
+        return True
+    return _wait_until_watching(new_dir, ready_timeout)
 
 
 def drain(timeout: float = 5.0) -> bool:

@@ -1,0 +1,114 @@
+"""
+start_monitoring() must not return before the OS watch is actually live.
+
+On slow machines (GitHub's Windows runners) the watchdog thread can take well
+over 300 ms to register the watch with the OS, and every change made in that
+window was silently lost: it made three CI tests fail and, in production, meant
+the first changes after (re)starting monitoring or switching folders vanished.
+"""
+import os
+import tempfile
+import threading
+import time
+
+import pytest
+
+from core import monitor
+from database import db
+
+ARMING_DELAY = 1.0   # seconds: simulate a slow machine
+
+
+class SlowObserver(monitor.Observer):
+    """An Observer whose watch only goes live ARMING_DELAY seconds after start()."""
+
+    def start(self):
+        real_start = super().start
+
+        def arm_later():
+            time.sleep(ARMING_DELAY)
+            real_start()
+
+        self._arming = threading.Thread(target=arm_later, daemon=True)
+        self._arming.start()
+
+    def is_alive(self):
+        # Looks alive as soon as start() was called, like a real started observer
+        return hasattr(self, "_arming") or super().is_alive()
+
+    def stop(self):
+        if hasattr(self, "_arming"):
+            self._arming.join()                     # finish arming before stopping
+        super().stop()
+
+    def join(self, timeout=None):
+        if super().is_alive():
+            super().join(timeout)
+
+
+@pytest.fixture
+def slow_observer(monkeypatch):
+    monkeypatch.setattr(monitor, "Observer", SlowObserver)
+    monitor.stop_monitoring()
+    yield
+    monitor.stop_monitoring()
+
+
+def _recorded(fragment: str, timeout: float = 5.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        monitor.drain(timeout=0.5)
+        if any(fragment in e["file_path"] for e in db.get_events(limit=300)):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_change_right_after_start_is_not_lost(slow_observer):
+    db.init_db()
+    root = tempfile.mkdtemp(prefix="fg_ready_")
+    monitor.start_monitoring(root)                    # must only return once the watch is live
+    name = f"first_change_{time.time_ns()}.txt"
+    with open(os.path.join(root, name), "w") as fh:  # no sleep: write immediately
+        fh.write("x")
+    assert _recorded(name), "a change made right after start_monitoring() was lost"
+
+
+def test_start_monitoring_reports_readiness():
+    db.init_db()
+    root = tempfile.mkdtemp(prefix="fg_ready_ok_")
+    try:
+        assert monitor.start_monitoring(root) is True
+    finally:
+        monitor.stop_monitoring()
+
+
+def test_probe_files_are_never_recorded_and_are_cleaned_up():
+    db.init_db()
+    root = tempfile.mkdtemp(prefix="fg_probe_")
+    try:
+        monitor.start_monitoring(root)
+        monitor.drain(timeout=2)
+    finally:
+        monitor.stop_monitoring()
+    assert not any(n.startswith(monitor.PROBE_PREFIX) for n in os.listdir(root))
+    assert not any(monitor.PROBE_PREFIX in e["file_path"] for e in db.get_events(limit=300))
+
+
+def test_read_only_folder_falls_back_instead_of_failing(monkeypatch):
+    db.init_db()
+    root = tempfile.mkdtemp(prefix="fg_ro_")
+    real_open = open
+
+    def refuse_probe(path, *args, **kwargs):
+        if monitor.PROBE_PREFIX in str(path):
+            raise PermissionError("read-only")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", refuse_probe)
+    try:
+        assert monitor.start_monitoring(root) is False   # could not confirm, but monitoring still started
+        assert monitor.is_running()
+    finally:
+        monkeypatch.undo()
+        monitor.stop_monitoring()

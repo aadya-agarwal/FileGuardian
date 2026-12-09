@@ -19,11 +19,23 @@ CSRF = {"X-CSRF-Token": csrf_token()}
 PASSWORDS = {"admin": "admin-pass-123", "analyst": "analyst-pass-123", "viewer": "viewer-pass-123"}
 
 
+_POLICY_ATTRS = ("REPEATED_ACCESS_THRESHOLD", "PROTECTED_FILES", "PROTECTED_EXTENSIONS",
+                 "APPROVED_PROCESSES", "UNAUTHORIZED_USERS")
+
+
 @pytest.fixture(autouse=True)
 def auth_on(monkeypatch):
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
     monkeypatch.setattr(config, "DEMO_MODE", False)
+    # Some tests change policy settings (e.g. the repeated-access threshold). Those are
+    # persisted in the shared test database, so snapshot and restore them: otherwise a
+    # later test file silently runs with a different threshold (this broke CI on Windows).
+    for attr in _POLICY_ATTRS:
+        monkeypatch.setattr(config, attr, getattr(config, attr))
     db.init_db()
+    with db.get_read_db() as conn:
+        saved_config = [tuple(r) for r in conn.execute("SELECT * FROM policy_config")]
+        saved_rules = [tuple(r) for r in conn.execute("SELECT * FROM policy_rules")]
     with db.get_write_db() as conn:
         conn.execute("DELETE FROM users")
     auth_routes.LOGIN_PER_CLIENT.reset()
@@ -32,6 +44,12 @@ def auth_on(monkeypatch):
     yield
     with db.get_write_db() as conn:
         conn.execute("DELETE FROM users")
+        conn.execute("DELETE FROM policy_config")
+        conn.execute("DELETE FROM policy_rules")
+        if saved_config:
+            conn.executemany(f"INSERT INTO policy_config VALUES ({','.join('?' * len(saved_config[0]))})", saved_config)
+        if saved_rules:
+            conn.executemany(f"INSERT INTO policy_rules VALUES ({','.join('?' * len(saved_rules[0]))})", saved_rules)
 
 
 def new_client():
@@ -371,3 +389,11 @@ def test_manage_users_cli(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         manage_users.main(["passwd", "lee", "--password-stdin"])
     assert "at least" in str(exc.value)
+
+
+# Runs last in this file, after tests that change policy settings
+def test_policy_settings_are_restored_between_tests():
+    """Guard for the fixture above: the next test must see the original threshold."""
+    assert config.REPEATED_ACCESS_THRESHOLD == 10
+    assert "repeated_access_threshold" not in db.get_policy_config() or \
+        int(db.get_policy_config()["repeated_access_threshold"]) == 10
