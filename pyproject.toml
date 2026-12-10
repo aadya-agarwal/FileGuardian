@@ -14,10 +14,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "flask>=3.0.0",
-    # Pinned below 7: watchdog 7 on Windows batches events (~1 s delivery delay by default)
-    # and reports permission/timestamp changes as a new FileAttribEvent. Both need a
-    # deliberate migration; see tests/test_watch_readiness.py::test_events_arrive_quickly.
-    "watchdog>=4.0.0,<7",
+    # watchdog 7 batches Windows events (core/monitor.py sets a 0.1 s observer timeout) and
+    # reports permission changes as FileAttribEvent (mapped to CHMOD). Capped below 8 so the
+    # next major is again a deliberate upgrade; tests/test_watch_readiness.py guards both.
+    "watchdog>=7.1,<8",
     "psutil>=5.9.0",
 ]
 

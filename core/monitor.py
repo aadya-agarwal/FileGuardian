@@ -20,6 +20,7 @@ import time
 import queue
 import logging
 import platform
+import stat
 import threading
 from collections import deque
 from typing import Optional, Callable
@@ -29,6 +30,7 @@ from watchdog.events import (
     FileSystemEventHandler,
     FileCreatedEvent, FileModifiedEvent, FileDeletedEvent,
     FileMovedEvent, DirCreatedEvent, DirDeletedEvent, DirMovedEvent,
+    FileAttribEvent, DirAttribEvent,
 )
 
 import config
@@ -38,6 +40,15 @@ from database import db
 
 logger = logging.getLogger(__name__)
 IS_LINUX = platform.system() == "Linux"
+IS_WINDOWS = platform.system() == "Windows"
+
+# Every Windows read updates the last-access time, which watchdog reports as an attribute
+# change (watchdog 6 even reported it as a modification). Reads are not changes: mask them.
+if IS_WINDOWS:
+    from watchdog.observers import winapi as _winapi
+    _WINDOWS_NOTIFY_FILTER = _winapi.WATCHDOG_FILE_NOTIFY_FLAGS & ~_winapi.FILE_NOTIFY_CHANGE_LAST_ACCESS
+else:
+    _WINDOWS_NOTIFY_FILTER = None
 
 # ─── Global State ─────────────────────────────────────────────────────────────
 _observer:        Optional[Observer]      = None
@@ -76,8 +87,101 @@ def _op_from_event(ev_type: type) -> str:
         # write and made busy folders trip the repeated-access rule.
         DirDeletedEvent: "DELETE",
         DirMovedEvent: "RENAME",
+        # watchdog 7 reports chmod/chown and timestamp-only changes (touch) alike as attribute
+        # events. "ATTRIB" never leaves the worker: _track_attributes() turns it into CHMOD
+        # when permissions really changed and drops it otherwise.
+        FileAttribEvent: "ATTRIB",
+        DirAttribEvent: "ATTRIB",
     }
     return mapping.get(ev_type, "UNKNOWN")
+
+
+# ─── Permission baseline (tells chmod from touch) ─────────────────────────────
+
+_WIN_ATTR_MASK = stat.FILE_ATTRIBUTE_READONLY | stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+_attr_lock = threading.Lock()
+_attr_seen: dict = {}            # path -> last _attr_signature()
+_attr_seed_thread: Optional[threading.Thread] = None
+
+
+def _attr_signature(path: str) -> Optional[tuple]:
+    """(permission bits, uid, gid, Windows attribute flags, mtime) or None if the path is gone."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return (stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid,
+            getattr(st, "st_file_attributes", 0) & _WIN_ATTR_MASK, st.st_mtime_ns)
+
+
+def _attr_change_is_real(prev: Optional[tuple], cur: Optional[tuple]) -> bool:
+    """Did an attribute event change permissions/ownership, rather than only timestamps?"""
+    if cur is None:
+        return False                 # already gone: its DELETE event reports it
+    if prev is None:
+        return True                  # nothing to compare with: report rather than risk a silent miss
+    if prev[:4] != cur[:4]:
+        return True                  # mode, owner, group or read-only/hidden/system flag changed
+    # Windows ACL changes are invisible to stat() and leave the modification time alone,
+    # while timestamp-only changes (touch, os.utime) move it.
+    return IS_WINDOWS and prev[4] == cur[4]
+
+
+def _remember_attrs(path: str, sig: Optional[tuple], overwrite: bool = True) -> None:
+    with _attr_lock:
+        if sig is None:
+            _attr_seen.pop(path, None)
+        elif path in _attr_seen:
+            if overwrite:
+                _attr_seen[path] = sig
+        elif len(_attr_seen) < config.ATTR_BASELINE_MAX:
+            _attr_seen[path] = sig   # beyond the cap, unknown files fail safe (always reported)
+
+
+def _track_attributes(path: str, op: str) -> Optional[str]:
+    """Keep the permission baseline current. Returns the operation to record, or None to drop it."""
+    if op == "DELETE":
+        _remember_attrs(path, None)
+        return op
+    cur = _attr_signature(path)
+    with _attr_lock:
+        prev = _attr_seen.get(path)
+    _remember_attrs(path, cur)
+    if op != "ATTRIB":
+        return op
+    return "CHMOD" if _attr_change_is_real(prev, cur) else None
+
+
+def _seed_attr_baseline(root: str, recursive: bool) -> None:
+    """Remember the permissions of files already in the folder (bounded), so a later
+    touch on one of them is not mistaken for a permission change."""
+    _remember_attrs(root, _attr_signature(root), overwrite=False)
+    stack, seen = [root], 0
+    while stack and seen < config.ATTR_BASELINE_MAX:
+        try:
+            entries = list(os.scandir(stack.pop()))
+        except OSError:
+            continue
+        for entry in entries:
+            if _is_internal_path(entry.path) or entry.name.startswith(PROBE_PREFIX):
+                continue
+            # never overwrite: an event the worker already handled saw a fresher state
+            _remember_attrs(entry.path, _attr_signature(entry.path), overwrite=False)
+            seen += 1
+            try:
+                if recursive and entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+            except OSError:
+                pass
+
+
+def _start_attr_baseline(root: str) -> None:
+    global _attr_seed_thread
+    with _attr_lock:
+        _attr_seen.clear()
+    _attr_seed_thread = threading.Thread(target=_seed_attr_baseline, args=(root, config.WATCH_RECURSIVE),
+                                         daemon=True, name="attr-baseline")
+    _attr_seed_thread.start()
 
 
 def _is_internal_path(abs_path: str) -> bool:
@@ -177,7 +281,10 @@ def _worker_loop():
         except queue.Empty:
             continue
         try:
-            event_correlator.submit(_build_event(*item), _on_correlated_event)
+            detected_at, abs_path, op = item
+            op = _track_attributes(abs_path, op)
+            if op:                       # None: a timestamp-only attribute change
+                event_correlator.submit(_build_event(detected_at, abs_path, op), _on_correlated_event)
         except Exception as exc:
             logger.error("Event pipeline error for %s: %s", item[1], exc)
         finally:
@@ -426,6 +533,29 @@ def _wait_until_watching(directory: str, timeout: float) -> bool:
             pass
 
 
+def _new_observer():
+    """
+    A watchdog Observer tuned for prompt, complete delivery.
+
+    - timeout: watchdog 7 on Windows collects OS events for `timeout` seconds before
+      delivering them (default 1 s). 0.1 s keeps detection well under a second.
+    - notify_filter (Windows): see _WINDOWS_NOTIFY_FILTER.
+    - plain event queue: watchdog's own queue drops an event identical to the one queued
+      just before it. With batched delivery, N quick writes to one file arrive together and
+      collapsed to one, undercounting REPEATED_ACCESS. The correlator already merges
+      duplicates and sums their access_count, so every raw event is kept here.
+    """
+    kwargs = {"timeout": config.WATCH_EVENT_LATENCY}
+    if _WINDOWS_NOTIFY_FILTER is not None:
+        kwargs["notify_filter"] = _WINDOWS_NOTIFY_FILTER
+    observer = Observer(**kwargs)
+    if isinstance(getattr(observer, "_event_queue", None), queue.Queue):
+        observer._event_queue = queue.Queue()   # must happen before schedule() creates emitters
+    else:
+        logger.warning("watchdog internals changed: repeated events in one batch may be merged")
+    return observer
+
+
 def start_monitoring(watch_dir: str = None, wait_ready: bool = True, ready_timeout: float = 5.0) -> bool:
     """
     Start (or retarget) the watchdog and auditd monitors on watch_dir.
@@ -446,12 +576,14 @@ def start_monitoring(watch_dir: str = None, wait_ready: bool = True, ready_timeo
             # Previously only the name changed while the observer kept watching the
             # old directory. Re-schedule the watch on the live observer instead.
             _observer.unschedule_all()
+            _start_attr_baseline(new_dir)
             _observer.schedule(_FileGuardianHandler(), new_dir, recursive=config.WATCH_RECURSIVE)
             logger.info("FileGuardian watch moved %s -> %s", _watch_dir, new_dir)
         else:
             changed = False              # already watching this folder
     else:
-        _observer = Observer()
+        _observer = _new_observer()
+        _start_attr_baseline(new_dir)
         _observer.schedule(_FileGuardianHandler(), new_dir, recursive=config.WATCH_RECURSIVE)
         _observer.start()
         logger.info("FileGuardian watchdog started -> %s", new_dir)

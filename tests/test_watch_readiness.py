@@ -77,8 +77,8 @@ def test_change_right_after_start_is_not_lost(slow_observer):
 def test_events_arrive_quickly():
     """
     A change must be recorded well under a second after it happens. watchdog 7 on
-    Windows batches events for ~1 s by default (and merges repeats within a batch),
-    which broke detection timing; this guards the version pin in pyproject.toml.
+    Windows batches events for ~1 s by default; monitor._new_observer() passes a
+    0.1 s timeout to keep detection prompt, and this test guards that.
     """
     db.init_db()
     root = tempfile.mkdtemp(prefix="fg_latency_")

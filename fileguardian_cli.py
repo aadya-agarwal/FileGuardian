@@ -91,7 +91,7 @@ def display_event(ev: dict):
 
     op_colors = {
         "CREATE": C.GREEN, "MODIFY": C.BLUE, "DELETE": C.RED,
-        "RENAME": C.PURPLE, "WRITE": C.CYAN,
+        "RENAME": C.PURPLE, "WRITE": C.CYAN, "CHMOD": C.YELLOW,
     }
     op_color = op_colors.get(op, C.WHITE)
 

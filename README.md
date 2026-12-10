@@ -278,7 +278,7 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
    ```bash
    pip install -r requirements.txt
    ```
-   *Core packages*: `flask>=3.0.0`, `watchdog>=4.0.0`, `psutil>=5.9.0`.
+   *Core packages*: `flask>=3.0.0`, `watchdog>=7.1,<8`, `psutil>=5.9.0`.
 
 4. **Verify Environment**:
    Run the pre-flight diagnostic script to confirm platform capabilities, kernel subsystems, and module readiness:
