@@ -14,7 +14,7 @@
         <button class="btn-primary" onclick="applyWatchDir()">Apply</button>
       </div>
 
-      <label class="field-label mt" style="margin-top:12px; display:block;">Repeated Access Threshold (events / 60 seconds)</label>
+      <label class="field-label mt" style="margin-top:12px; display:block;">Repeated Change Threshold (changes to one file / 60 seconds)</label>
       <div class="input-row">
         <input type="number" id="s-threshold" class="form-input" value="{{ config.REPEATED_ACCESS_THRESHOLD }}" min="1" max="1000" style="padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
         <button class="btn-primary" onclick="applyThreshold()">Update Threshold</button>
@@ -192,12 +192,17 @@ async function settingsCall(method, url, body){
 async function applySetting(body, successText){
   const res = await settingsCall('POST', '/api/settings', body);
   showMsg('settings-msg', res.ok ? successText : res.error, res.ok);
+  return res.ok;
 }
 function applyWatchDir(){
   applySetting({watch_dir: document.getElementById('s-watchdir').value.trim()}, 'Watch directory updated.');
 }
 function applyThreshold(){
-  applySetting({repeated_access_threshold: parseInt(document.getElementById('s-threshold').value)}, 'Threshold updated.');
+  const val = parseInt(document.getElementById('s-threshold').value);
+  applySetting({repeated_access_threshold: val}, 'Threshold updated.').then(ok => {
+    const same = document.getElementById('thr-REPEATED_ACCESS');
+    if (ok && same) same.value = val;
+  });
 }
 function applyExts(){
   applySetting({protected_extensions: document.getElementById('s-exts').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Extensions updated.');
@@ -212,7 +217,8 @@ async function toggleRule(ruleId, checkbox){
 }
 async function updateThreshold(ruleId){
   const val = parseInt(document.getElementById('thr-' + ruleId).value);
-  const res = await settingsCall('PUT', '/api/rules/' + encodeURIComponent(ruleId), {enabled: 1, threshold: val});
+  const res = await settingsCall('PUT', '/api/rules/' + encodeURIComponent(ruleId), {threshold: val});
+  if (res.ok && ruleId === 'REPEATED_ACCESS') document.getElementById('s-threshold').value = val;   // same setting
   showMsg('settings-msg', res.ok ? 'Threshold updated for ' + ruleId + '.' : res.error, res.ok);
 }
 

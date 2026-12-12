@@ -197,8 +197,10 @@ def get_process_info(pid: int, source: str = "proc_scan", confidence: str = "LOW
             "process_name": "unattributed",
             "exe": None,
             "cmdline": None,
-            "username": current_username(),
-            "uid": current_uid(),
+            # No process means no known user. This used to be FileGuardian's own
+            # account, which blamed the wrong person for other people's changes.
+            "username": "unknown",
+            "uid": -1,
             "ppid": None,
             "parent_name": None,
             "attribution_source": "watchdog_unattributed",

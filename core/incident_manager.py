@@ -83,13 +83,14 @@ def process_event_for_incidents(ev: dict) -> Optional[str]:
         grouping_criteria = "file_integrity_violation"
         summary = f"Cryptographic baseline anomaly ({rule_id}) detected on {path}."
     elif rule_id == "REPEATED_ACCESS":
-        title = f"Excessive Access Burst: {os.path.basename(path) or path}"
+        title = f"Burst of Changes: {os.path.basename(path) or path}"
         grouping_criteria = "repeated_access_threshold"
-        summary = f"Rapid burst of access exceeding configured threshold on {path}."
+        summary = f"Rapid burst of changes exceeding the configured threshold on {path}."
     elif rule_id == "SENSITIVE_EXT":
-        title = f"Sensitive Credential Access: {os.path.basename(path) or path}"
+        title = f"Sensitive Credential File Activity: {os.path.basename(path) or path}"
         grouping_criteria = "sensitive_file_access"
-        summary = f"Access to sensitive file type ({path}) by user {username}."
+        by = "" if username in ("unknown", None) else f" by user {username}"
+        summary = f"Sensitive file type created, changed or deleted ({path}){by}."
     elif rule_id in ("PROTECTED_DELETE", "PROTECTED_MODIFY"):
         title = f"Protected Resource Violation: {os.path.basename(path) or path}"
         grouping_criteria = "protected_resource_policy"

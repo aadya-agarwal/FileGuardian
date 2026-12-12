@@ -4,6 +4,7 @@ FileGuardian 2.0 – Page Routes (HTML Views)
 from flask import Blueprint, render_template, request, redirect, url_for
 from database import db
 from core import monitor, incident_manager
+from core.paths import monitored_path
 import config
 
 pages_bp = Blueprint("pages", __name__)
@@ -41,6 +42,12 @@ def files():
 def file_detail():
     from core.permission_analyzer import analyze_file
     path = request.args.get("path", "")
+    if path:
+        allowed = monitored_path(path)
+        if allowed is None:
+            # Same answer whether or not the file exists, so nothing is revealed
+            return render_template("file_detail.html", path=path, denied=True, meta=None, events=[]), 403
+        path = allowed
     meta = analyze_file(path) if path else None
     events_list = []
     if path:

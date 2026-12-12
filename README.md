@@ -114,9 +114,9 @@ flowchart TB
 
 ### 4. ⚡ Heuristic Policy Engine & Security Rules
 * Evaluates events against active security policies in real time:
-  - `REPEATED_ACCESS`: Flags burst access exceeding thresholds (e.g., >10 ops/min on a single path).
+  - `REPEATED_ACCESS`: Flags one file changing too often (default: 10 change events in 60 seconds). Counts changes, not reads.
   - `SENSITIVE_EXT`: Flags creation/modification of sensitive files (`.pem`, `.key`, `.passwd`, `.shadow`).
-  - `PROTECTED_MODIFY`: Flags an unapproved process modifying a protected file.
+  - `PROTECTED_MODIFY`: Flags every change to a protected file, unless it provably came from a process on the approved list.
   - `PROTECTED_DELETE`: Generates high-severity alerts on protected file removal.
   - `UNAUTHORIZED_USER`: Alerts on unapproved UID/username access.
   - `PERMISSION_DRIFT`: Flags world-writable files (Linux/macOS; Windows has no POSIX mode bits).
@@ -458,6 +458,8 @@ served by waitress instead of the Flask development server.
 
 ### Known limitations
 
+* **Reads are not detected.** FileGuardian sees files being created, changed, renamed, deleted or having their permissions changed. Someone only opening or copying a file leaves no event.
+* **The user is often unknown.** The user comes from the process that made the change, so when the process cannot be identified the event says `unknown` instead of guessing.
 * **Windows process attribution** is disabled by default: scanning every process's open handles with psutil takes tens of seconds per event (measured ~48 s), so Windows events are reported as `UNVERIFIED`. Accurate attribution needs ETW (planned).
 * **Linux attribution** without auditd is best-effort (`/proc/*/fd` scan after the event), so short-lived processes are often missed. eBPF/fanotify-based attribution is planned.
 * The audit trail and FIM baseline live in the same SQLite database as events; they are not yet tamper-evident.

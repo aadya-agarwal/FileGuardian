@@ -8,7 +8,7 @@ injected into the database: every event shown is captured by the normal
 watchdog -> policy -> FIM -> incident pipeline, exactly as in production.
 
 The scenario covers each detection type:
-  normal edits, new files, sensitive key files, bursts of writes (repeated access),
+  normal edits, new files, sensitive key files, bursts of writes to one file,
   world-writable permissions (Linux), tampering with an integrity-baselined
   config file, and deletion of a protected file.
 
@@ -114,7 +114,7 @@ def _actions(p: dict) -> dict:
 
     def burst_access():
         for i in range(14):
-            _write(p["access"], f"read #{i}\n", "a")
+            _write(p["access"], f"entry #{i}\n", "a")
             time.sleep(0.05)
 
     def truncate_access():
@@ -155,7 +155,7 @@ def _scenario(p: dict):
         ("Integrity breach: service.conf tampered (TLS disabled, admin added)", a["tamper_conf"]),
         ("Routine report revision", a["edit_report"]),
         ("Private key file dropped into secrets/", a["drop_key"]),
-        ("Burst of reads/writes on access history", a["burst_access"]),
+        ("Burst of writes to one file", a["burst_access"]),
         ("Backup script made world-writable", a["world_writable"]),
         ("Protected payroll.csv deleted", a["delete_payroll"]),
         ("Cleanup: config restored to approved baseline", a["restore_conf"]),
@@ -189,7 +189,7 @@ ATTACKS = {
     },
     "burst_access": {
         "label": "Hammer a file",
-        "detail": "Writes app/access_history.txt 14 times in under a second, like a scraper or brute-force loop.",
+        "detail": "Writes app/access_history.txt 14 times in under a second, like malware or a runaway script rewriting it in a loop.",
         "action": "burst_access", "cleanup": "truncate_access",
         "rule": "REPEATED_ACCESS", "file": "access",
     },

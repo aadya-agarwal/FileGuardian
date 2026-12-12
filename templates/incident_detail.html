@@ -67,7 +67,7 @@
             {% if item.observed_facts.exe %}
             <div><strong>Exe:</strong> <span class="mono">{{ item.observed_facts.exe }}</span></div>
             {% endif %}
-            <div><strong>User:</strong> {{ item.observed_facts.username }} (UID: {{ item.observed_facts.uid }})</div>
+            <div><strong>User:</strong> {{ item.observed_facts.username }} (UID: {{ item.observed_facts.uid if item.observed_facts.uid is not none and item.observed_facts.uid >= 0 else '?' }})</div>
             <div><strong>Perms:</strong> <span class="mono">{{ item.observed_facts.permissions }} ({{ item.observed_facts.perm_octal }})</span></div>
             {% if item.observed_facts.sha256 %}
             <div><strong>SHA-256:</strong> <span class="mono" style="font-size:0.75rem;">{{ item.observed_facts.sha256[:16] }}…</span></div>

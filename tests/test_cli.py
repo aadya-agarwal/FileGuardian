@@ -62,7 +62,7 @@ def test_cli_shows_events_when_output_is_piped():
     code, out = _run_cli_and_touch({"notes.txt": "hello", "deploy.key": "secret"})
     assert code == 0, out
     assert "notes.txt" in out and "deploy.key" in out
-    assert "SUSPICIOUS" in out and "Access to sensitive file type" in out
+    assert "SUSPICIOUS" in out and "Sensitive file type created, changed or deleted" in out
     assert "Total events:" in out                      # clean shutdown summary after --duration
     assert "UnicodeEncodeError" not in out and "Traceback" not in out
 

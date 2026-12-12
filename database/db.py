@@ -285,11 +285,11 @@ def init_db():
                 # Seed policy rules including new FIM rules
                 rules = [
                     ("PROTECTED_DELETE",    "Protected file deleted",                                1, None),
-                    ("PROTECTED_MODIFY",    "Unapproved process modified protected file",            1, None),
-                    ("REPEATED_ACCESS",     "Access rate exceeded threshold",                         1, 10),
+                    ("PROTECTED_MODIFY",    "Protected file changed (unless by an approved process)", 1, None),
+                    ("REPEATED_ACCESS",     "One file changed more often than the threshold allows",  1, 10),
                     ("PERM_CHANGE",         "File permissions changed unexpectedly",                  1, None),
-                    ("SENSITIVE_EXT",       "Access to file with sensitive extension",                1, None),
-                    ("UNAUTHORIZED_USER",   "Unauthorized user accessed protected file",              1, None),
+                    ("SENSITIVE_EXT",       "File with a sensitive extension created, changed or deleted", 1, None),
+                    ("UNAUTHORIZED_USER",   "Blocklisted user changed a protected file",             1, None),
                     ("FIM_HASH_MISMATCH",   "File integrity violation: Content SHA-256 altered",     1, None),
                     ("FIM_FILE_DELETED",    "File integrity violation: Monitored baseline deleted",   1, None),
                     ("FIM_METADATA_DRIFT",  "File integrity violation: Permission/owner drift",       1, None),
@@ -313,6 +313,16 @@ def init_db():
                     "INSERT OR IGNORE INTO policy_config(key, value, description) VALUES(?,?,?)",
                     default_configs,
                 )
+                # Rule descriptions are ours, not user data: refresh them on upgrade
+                conn.executemany("UPDATE policy_rules SET description=? WHERE rule_id=?",
+                                 [(desc, rule_id) for rule_id, desc, _, _ in rules])
+                # Older versions could store two different repeated-change thresholds; the
+                # policy_config value was the one in force, so it wins.
+                conn.execute("""
+                    UPDATE policy_rules SET threshold =
+                        (SELECT CAST(value AS INTEGER) FROM policy_config WHERE key='repeated_access_threshold')
+                    WHERE rule_id='REPEATED_ACCESS'
+                """)
 
             logger.info("Database initialized and verified at %s", config.DB_PATH)
             return
@@ -540,19 +550,18 @@ def get_policy_rules() -> list:
         return []
 
 
-def update_rule(rule_id: str, enabled: int, threshold: int = None):
+def update_rule(rule_id: str, enabled: int = None, threshold: int = None):
+    """Change a rule's on/off state and/or threshold; None leaves that part unchanged."""
     try:
         with get_write_db() as conn:
+            if enabled is not None:
+                conn.execute("UPDATE policy_rules SET enabled=? WHERE rule_id=?", (enabled, rule_id))
             if threshold is not None:
-                conn.execute(
-                    "UPDATE policy_rules SET enabled=?, threshold=? WHERE rule_id=?",
-                    (enabled, threshold, rule_id)
-                )
-            else:
-                conn.execute(
-                    "UPDATE policy_rules SET enabled=? WHERE rule_id=?",
-                    (enabled, rule_id)
-                )
+                conn.execute("UPDATE policy_rules SET threshold=? WHERE rule_id=?", (threshold, rule_id))
+                if rule_id == "REPEATED_ACCESS":
+                    # Stored in two places: keep both equal (see also set_policy_config)
+                    conn.execute("UPDATE policy_config SET value=?, updated_at=? WHERE key='repeated_access_threshold'",
+                                 (str(threshold), time.time()))
     except Exception as exc:
         logger.error("update_rule: %s", exc)
 
@@ -848,6 +857,9 @@ def set_policy_config(key: str, value: Any, user: str = "admin", reason: str = "
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by
             """, (key, val_str, time.time(), user))
+            if key == "repeated_access_threshold":
+                # The same number is shown on the rule itself: keep both equal
+                conn.execute("UPDATE policy_rules SET threshold=? WHERE rule_id='REPEATED_ACCESS'", (int(value),))
 
             conn.execute("""
                 INSERT INTO policy_audit_trail (timestamp, action, user, target, old_value, new_value, reason)

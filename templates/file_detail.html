@@ -12,6 +12,10 @@
     </div>
   </div>
 </div>
+{% elif denied %}
+<div class="panel">
+  <div class="panel-body"><div class="error">This path is outside the monitored folders, so its details are not shown: <code>{{ path }}</code></div></div>
+</div>
 {% else %}
 
 {% if meta %}
@@ -40,7 +44,7 @@
 {% endif %}
 
 <div class="panel">
-  <div class="panel-header">📋 Access History (last 50 events)</div>
+  <div class="panel-header">📋 Change History (last 50 events)</div>
   <div class="panel-body p0">
     <table class="data-table">
       <thead><tr><th>Time</th><th>Operation</th><th>PID</th><th>Process</th><th>User</th><th>Status</th><th>Reason</th></tr></thead>
@@ -56,7 +60,7 @@
           <td>{{ ev.reason or '' }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="7" class="empty">No access history for this file.</td></tr>
+        <tr><td colspan="7" class="empty">No recorded changes for this file.</td></tr>
         {% endfor %}
       </tbody>
     </table>

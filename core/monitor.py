@@ -234,8 +234,8 @@ def _build_event(detected_at: float, abs_path: str, op: str) -> dict:
         "process_name": "unattributed",
         "exe":          None,
         "cmdline":      None,
-        "username":     process_attribution.current_username(),
-        "uid":          process_attribution.current_uid(),
+        "username":     "unknown",      # only a known process can tell us the user
+        "uid":          -1,
         "ppid":         None,
         "parent_name":  None,
         "attribution_source":     "watchdog_unattributed",

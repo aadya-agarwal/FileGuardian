@@ -57,12 +57,6 @@ def _has_sensitive_ext(path: str) -> bool:
     return ext.lower() in config.PROTECTED_EXTENSIONS
 
 
-def _is_approved_process(process_name: str) -> bool:
-    if not config.APPROVED_PROCESSES:
-        return True   # empty list = all allowed
-    return process_name in config.APPROVED_PROCESSES
-
-
 def _is_authorized_user(username: str, path: str) -> bool:
     if not config.UNAUTHORIZED_USERS:
         return True
@@ -83,27 +77,38 @@ def rule_protected_delete(ev: dict) -> Optional[Tuple[str, str, str]]:
 
 @rule("PROTECTED_MODIFY")
 def rule_protected_modify(ev: dict) -> Optional[Tuple[str, str, str]]:
-    """PROTECTED_MODIFY: Unapproved process modified a protected file."""
-    op = ev.get("operation", "")
-    if op in ("MODIFY", "WRITE", "CREATE") and _is_protected(ev.get("file_path", "")):
-        proc = ev.get("process_name", "unknown")
-        if not _is_approved_process(proc):
-            return (SEV_HIGH,
-                    f"Unapproved process '{proc}' modified protected file: {ev['file_path']}",
-                    "PROTECTED_MODIFY")
-    return None
+    """
+    PROTECTED_MODIFY: A protected file was changed.
+    Flagged unless the change provably came from a process on the approved list. With
+    no list configured every change is flagged: being on the protected list is enough.
+    RENAME is included because many editors save by renaming a temporary file over
+    the original.
+    """
+    path = ev.get("file_path", "")
+    if ev.get("operation") not in ("MODIFY", "WRITE", "CREATE", "RENAME") or not _is_protected(path):
+        return None
+    proc = ev.get("process_name") or "unknown"
+    if proc in config.APPROVED_PROCESSES:
+        return None
+    if not config.APPROVED_PROCESSES:
+        reason = f"Protected file changed: {path}"
+    elif proc in ("unattributed", "unknown", "exited", "access-denied"):
+        reason = f"Protected file changed by a process that could not be identified: {path}"
+    else:
+        reason = f"Unapproved process '{proc}' changed protected file: {path}"
+    return (SEV_HIGH, reason, "PROTECTED_MODIFY")
 
 
 @rule("REPEATED_ACCESS")
 def rule_repeated_access(ev: dict) -> Optional[Tuple[str, str, str]]:
-    """REPEATED_ACCESS: Access rate exceeds configured threshold."""
+    """REPEATED_ACCESS: One file changed too often. Counts changes only; reads are not visible to FileGuardian."""
     path = ev.get("file_path", "")
     inc  = ev.get("access_count", 1)
     count = record_access(path, count=inc)
     threshold = config.REPEATED_ACCESS_THRESHOLD
     if count >= threshold:
         return (SEV_MEDIUM,
-                f"Repeated access: {count} events in last 60s (threshold={threshold}): {path}",
+                f"Repeated changes: {count} change events in last 60s (threshold={threshold}): {path}",
                 "REPEATED_ACCESS")
     return None
 
@@ -120,22 +125,22 @@ def rule_perm_change(ev: dict) -> Optional[Tuple[str, str, str]]:
 
 @rule("SENSITIVE_EXT")
 def rule_sensitive_extension(ev: dict) -> Optional[Tuple[str, str, str]]:
-    """SENSITIVE_EXT: Access to file with sensitive extension."""
+    """SENSITIVE_EXT: A file with a sensitive extension was created, changed or deleted."""
     if _has_sensitive_ext(ev.get("file_path", "")):
         return (SEV_HIGH,
-                f"Access to sensitive file type: {ev.get('file_path')}",
+                f"Sensitive file type created, changed or deleted: {ev.get('file_path')}",
                 "SENSITIVE_EXT")
     return None
 
 
 @rule("UNAUTHORIZED_USER")
 def rule_unauthorized_user(ev: dict) -> Optional[Tuple[str, str, str]]:
-    """UNAUTHORIZED_USER: User not authorized accessed a protected file."""
+    """UNAUTHORIZED_USER: A blocklisted user changed a protected file (needs a known user)."""
     path = ev.get("file_path", "")
     user = ev.get("username", "unknown")
     if _is_protected(path) and not _is_authorized_user(user, path):
         return (SEV_HIGH,
-                f"Unauthorized user '{user}' accessed protected file: {path}",
+                f"Unauthorized user '{user}' changed protected file: {path}",
                 "UNAUTHORIZED_USER")
     return None
 

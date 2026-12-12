@@ -14,6 +14,7 @@ from core import monitor, permission_analyzer, process_attribution, fim, inciden
 from core.policy_engine import refresh_rules_from_db
 from core import demo as demo_scenario
 from core import auth
+from core.paths import monitored_path
 from core.ratelimit import SlidingWindowLimiter, client_id
 import config
 
@@ -71,26 +72,14 @@ def _arg_int(name: str, default: int, lo: int = 0, hi: int = MAX_PAGE) -> int:
     return _int(request.args.get(name), name, default, lo, hi)
 
 
-def _allowed_roots() -> list:
-    roots = {os.path.abspath(p["path"]) for p in db.get_monitored_paths() if p.get("path")}
-    if monitor.get_watch_dir():
-        roots.add(os.path.abspath(monitor.get_watch_dir()))
-    return [os.path.normcase(r) for r in roots]
-
-
 def _require_monitored_path(path: str) -> str:
-    """
-    Reject paths outside the monitored directories, so the API cannot be used
-    to read metadata of arbitrary files on the machine (e.g. ~/.ssh).
-    """
+    """Reject paths outside the monitored folders (see core/paths.py)."""
     if not path:
         raise BadRequest("path required")
-    real = os.path.normcase(os.path.realpath(os.path.abspath(path)))
-    for root in _allowed_roots():
-        root_real = os.path.normcase(os.path.realpath(root))
-        if real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep):
-            return os.path.abspath(path)
-    raise BadRequest("path is outside the monitored directories")
+    allowed = monitored_path(path)
+    if allowed is None:
+        raise BadRequest("path is outside the monitored directories")
+    return allowed
 
 
 # ─── SSE Stream ───────────────────────────────────────────────────────────────
@@ -379,13 +368,17 @@ def rules():
 @api_bp.route("/rules/<rule_id>", methods=["PUT"])
 def update_rule(rule_id: str):
     data      = request.get_json(silent=True) or {}
-    threshold = data.get("threshold")
-    enabled   = _int(data.get("enabled"), "enabled", 1, 0, 1)
+    threshold, enabled = data.get("threshold"), data.get("enabled")
+    if threshold is None and enabled is None:
+        raise BadRequest("nothing to change: send 'enabled' and/or 'threshold'")
+    if enabled is not None:
+        enabled = _int(enabled, "enabled", 1, 0, 1)
     if threshold is not None:
         threshold = _int(threshold, "threshold", 10, 1, 100_000)
     db.update_rule(rule_id, enabled, threshold)
     refresh_rules_from_db()
-    db.add_policy_audit_log("RULE_UPDATE", rule_id, "", f"enabled={enabled}, threshold={threshold}", user=auth.actor())
+    changes = ", ".join(f"{k}={v}" for k, v in (("enabled", enabled), ("threshold", threshold)) if v is not None)
+    db.add_policy_audit_log("RULE_UPDATE", rule_id, "", changes, user=auth.actor())
     return jsonify({"ok": True})
 
 

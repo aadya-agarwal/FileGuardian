@@ -55,7 +55,7 @@ REPEATED_ACCESS_THRESHOLD = 10    # events per minute to flag
 PROTECTED_FILES           = []    # list of absolute paths treated as protected
 PROTECTED_EXTENSIONS      = [".shadow", ".passwd", ".key", ".pem"]
 UNAUTHORIZED_USERS        = []    # users not allowed on protected paths
-APPROVED_PROCESSES        = []    # allowlist; empty = all allowed
+APPROVED_PROCESSES        = []    # processes that may change protected files; empty = flag every change
 
 # ─── Incidents ────────────────────────────────────────────────────────────────
 INCIDENT_CORRELATION_WINDOW = 300.0  # seconds: suspicious events this close together are grouped

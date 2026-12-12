@@ -137,7 +137,7 @@ def status_line(watch_dir: str):
 # ─── Main ─────────────────────────────────────────────────────────────────────
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="FileGuardian CLI – Real-time file access monitor"
+        description="FileGuardian CLI – Real-time file change monitor"
     )
     parser.add_argument("watch_dir", nargs="?",
                         default=config.DEFAULT_WATCH_DIR,
@@ -156,7 +156,7 @@ def main(argv=None):
 
     watch_dir = os.path.abspath(os.path.expanduser(args.watch_dir))
 
-    print(f"\n{C.BOLD}{C.CYAN}FileGuardian – File Access Monitor (CLI){C.RESET}")
+    print(f"\n{C.BOLD}{C.CYAN}FileGuardian – File Change Monitor (CLI){C.RESET}")
     print(f"{C.DIM}Platform: {config.IS_LINUX and 'Linux (inotify)' or 'Windows (ReadDirectoryChangesW)'}{C.RESET}")
     print(f"Watch dir: {C.CYAN}{watch_dir}{C.RESET}")
     print(f"Database:  {C.CYAN}{config.DB_PATH}{C.RESET}")
