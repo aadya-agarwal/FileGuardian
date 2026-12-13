@@ -33,6 +33,12 @@ def _percentile(values: List[float], p: float) -> float:
 
 
 def run_benchmark(num_events: int = 200, burst_concurrency: int = 1) -> Dict[str, Any]:
+    """Run the benchmark against a throwaway database: its made-up events are not history."""
+    with db.temporary_database() as folder:
+        return _run(num_events, burst_concurrency, folder)
+
+
+def _run(num_events: int, burst_concurrency: int, folder: str) -> Dict[str, Any]:
     """
     Execute controlled benchmark burst measuring:
     - Events / second throughput
@@ -59,7 +65,7 @@ def run_benchmark(num_events: int = 200, burst_concurrency: int = 1) -> Dict[str
         # Synthetic benchmark event
         ev = {
             "timestamp": time.time(),
-            "file_path": f"/tmp/bench_file_{i % 20}.dat",
+            "file_path": os.path.join(folder, f"file_{i % 20}.dat"),   # unique per run
             "operation": "MODIFY" if i % 2 == 0 else "CREATE",
             "pid": os.getpid(),
             "process_name": "benchmark_worker",
@@ -103,7 +109,7 @@ def run_benchmark(num_events: int = 200, burst_concurrency: int = 1) -> Dict[str
     mean_latency = round(sum(latencies_ms) / max(len(latencies_ms), 1), 3)
     mean_db_ms = round(sum(db_write_ms) / max(len(db_write_ms), 1), 3)
 
-    results = {
+    return {
         "timestamp": time.time(),
         "test_parameters": {
             "num_events": num_events,
@@ -137,13 +143,3 @@ def run_benchmark(num_events: int = 200, burst_concurrency: int = 1) -> Dict[str
             }
         }
     }
-
-    # Record perf sample into DB
-    db.insert_perf_sample(
-        cpu=cpu_during,
-        mem=mem_after_mb,
-        eps=throughput,
-        db_ms=mean_db_ms
-    )
-
-    return results

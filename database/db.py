@@ -13,6 +13,7 @@ Architecture:
 """
 import os
 import sqlite3
+import tempfile
 import threading
 import time
 import json
@@ -27,6 +28,13 @@ logger = logging.getLogger(__name__)
 # Re-entrant thread lock serializes write transactions across threads
 _write_lock = threading.RLock()
 
+# Set only inside temporary_database(), and only for the thread that entered it
+_thread_db = threading.local()
+
+
+def _db_path() -> str:
+    return getattr(_thread_db, "path", None) or config.DB_PATH
+
 
 def _connect_db() -> sqlite3.Connection:
     """
@@ -34,7 +42,7 @@ def _connect_db() -> sqlite3.Connection:
     NOTE: PRAGMA journal_mode = WAL is executed once in init_db().
     """
     conn = sqlite3.connect(
-        config.DB_PATH,
+        _db_path(),
         timeout=60.0,
         isolation_level=None,  # Autocommit mode
         check_same_thread=False
@@ -325,7 +333,7 @@ def init_db():
                     WHERE rule_id='REPEATED_ACCESS'
                 """)
 
-            logger.info("Database initialized and verified at %s", config.DB_PATH)
+            logger.info("Database initialized and verified at %s", _db_path())
             return
         except sqlite3.OperationalError as exc:
             if attempt == 9:
@@ -565,6 +573,23 @@ def update_rule(rule_id: str, enabled: int = None, threshold: int = None):
                                  (str(threshold), time.time()))
     except Exception as exc:
         logger.error("update_rule: %s", exc)
+
+
+@contextmanager
+def temporary_database():
+    """
+    Send this thread's database calls to an empty throwaway database, so a benchmark can
+    measure real writes without touching real data. Other threads (the live monitor) keep
+    using the real one. Yields the temporary folder: it sits in the data folder, so it is on
+    the same disk and the monitor ignores it.
+    """
+    with tempfile.TemporaryDirectory(prefix="benchmark-", dir=config.DATA_DIR, ignore_cleanup_errors=True) as folder:
+        _thread_db.path = os.path.join(folder, "benchmark.db")
+        try:
+            init_db()
+            yield folder
+        finally:
+            _thread_db.path = None
 
 
 def insert_perf_sample(cpu: float, mem: float, eps: float, db_ms: float):

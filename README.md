@@ -143,7 +143,7 @@ flowchart TB
 * **Migrations**: New columns are added to existing databases on start, keeping old events.
 
 ### 8. 📊 In-Engine Benchmarking & Telemetry
-* **Latency percentiles**: The built-in benchmark reports p50, p90, p95, p99, min, max and mean for rule evaluation plus the database write.
+* **Latency percentiles**: The built-in benchmark reports p50, p90, p95, p99, min, max and mean for rule evaluation plus the database write. It runs against a temporary database, so it never adds to your event history.
 * **Throughput Profiling**: Measures events processed per second (EPS) and database insertion latency.
 * **Resource Monitoring**: Live background sampler measures CPU utilization and RSS memory footprint via `psutil`.
 * **Dropped events are counted**: If a burst overfills the event queue, the number lost is shown in `/api/performance` instead of being hidden.
