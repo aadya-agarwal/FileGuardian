@@ -195,13 +195,50 @@ def _is_internal_path(abs_path: str) -> bool:
     return False
 
 
+# ─── Files that leave their path ──────────────────────────────────────────────
+
+# Internal operation, never recorded: the old name of a rename. The worker decides whether
+# losing that name matters; for ordinary files only the new name is recorded.
+_MOVED_AWAY = "MOVED_AWAY"
+
+
+def _was_seen(path: str) -> bool:
+    with _attr_lock:
+        return path in _attr_seen
+
+
+def _departures(path: str, moved_to: Optional[str]) -> list:
+    """
+    (path, new path or None) for every watched file that disappeared because `path` was
+    renamed to `moved_to`, or (moved_to=None) because the folder `path` was removed.
+    Renaming or moving out a folder produces one OS event for the folder and none (or only
+    synthetic ones) for the files inside, so those are looked up here.
+    """
+    gone = []
+    baselined = set(db.get_fim_paths_at_or_under(path))
+    if moved_to and (policy_engine.leaves_protection(path, moved_to)
+                     or policy_engine.loses_sensitive_extension(path, moved_to)
+                     or path in baselined):
+        gone.append((path, moved_to))
+    for child in sorted({*policy_engine.protected_entries_under(path), *baselined} - {path}):
+        new_child = moved_to + child[len(path):] if moved_to else None
+        # Only files that existed: the lists may name files that were never created, and a
+        # deleted file has already been reported (which also removed it from _attr_seen).
+        if _was_seen(child) or (new_child and os.path.lexists(new_child)):
+            gone.append((child, new_child))
+    for gone_path, _ in gone:
+        _remember_attrs(gone_path, None)
+    if moved_to:
+        _remember_attrs(path, None)
+    return gone
+
+
 # ─── Watchdog Handler ─────────────────────────────────────────────────────────
 
 class _FileGuardianHandler(FileSystemEventHandler):
     """Runs on the watchdog thread: filter and enqueue only, never block."""
 
     def on_any_event(self, watchdog_ev):
-        global events_dropped
         if watchdog_ev.is_synthetic:
             return
         op = _op_from_event(type(watchdog_ev))
@@ -209,13 +246,24 @@ class _FileGuardianHandler(FileSystemEventHandler):
             return   # opened/closed notifications carry no change
         path = getattr(watchdog_ev, "dest_path", None) or watchdog_ev.src_path
         abs_path = os.path.abspath(path)
+        if op == "RENAME" and watchdog_ev.src_path:
+            # Before the filters below: renaming a file to a name FileGuardian ignores
+            # (x.log, a probe name) must not hide that the original is gone.
+            old_path = os.path.abspath(watchdog_ev.src_path)
+            if old_path != abs_path and not _is_internal_path(old_path):
+                self._enqueue(old_path, _MOVED_AWAY, abs_path)
         if os.path.basename(abs_path).startswith(PROBE_PREFIX):
             _note_probe(abs_path)          # readiness handshake: never recorded as an event
             return
         if _is_internal_path(abs_path):
             return
+        self._enqueue(abs_path, op)
+
+    @staticmethod
+    def _enqueue(abs_path: str, op: str, moved_to: Optional[str] = None):
+        global events_dropped
         try:
-            _raw_queue.put_nowait((time.time(), abs_path, op))
+            _raw_queue.put_nowait((time.time(), abs_path, op, moved_to))
         except queue.Full:
             events_dropped += 1
             if events_dropped % 1000 == 1:
@@ -224,7 +272,7 @@ class _FileGuardianHandler(FileSystemEventHandler):
 
 # ─── Stage 1: build + attribute (worker thread) ───────────────────────────────
 
-def _build_event(detected_at: float, abs_path: str, op: str) -> dict:
+def _build_event(detected_at: float, abs_path: str, op: str, moved_to: Optional[str] = None) -> dict:
     """Base event, OS metadata and best-effort process attribution."""
     ev = {
         "timestamp":    detected_at,
@@ -256,6 +304,8 @@ def _build_event(detected_at: float, abs_path: str, op: str) -> dict:
         "prev_sha256":  None,
         "ack_status":   "UNACKNOWLEDGED",
     }
+    if moved_to:
+        ev["moved_to"] = moved_to           # file_path is the old name; the rules need both
 
     if op != "DELETE":
         meta = permission_analyzer.analyze_file(abs_path)
@@ -274,6 +324,18 @@ def _build_event(detected_at: float, abs_path: str, op: str) -> dict:
     return ev
 
 
+def _handle_raw_event(detected_at: float, abs_path: str, op: str, moved_to: Optional[str]) -> None:
+    if op in (_MOVED_AWAY, "DELETE"):
+        for path, new_path in _departures(abs_path, moved_to):
+            event_correlator.submit(
+                _build_event(detected_at, path, "RENAME" if new_path else "DELETE", new_path), _on_correlated_event)
+        if op == _MOVED_AWAY:
+            return                       # the new name has its own RENAME event
+    op = _track_attributes(abs_path, op)
+    if op:                               # None: a timestamp-only attribute change
+        event_correlator.submit(_build_event(detected_at, abs_path, op), _on_correlated_event)
+
+
 def _worker_loop():
     while not _worker_stop.is_set():
         try:
@@ -281,10 +343,7 @@ def _worker_loop():
         except queue.Empty:
             continue
         try:
-            detected_at, abs_path, op = item
-            op = _track_attributes(abs_path, op)
-            if op:                       # None: a timestamp-only attribute change
-                event_correlator.submit(_build_event(detected_at, abs_path, op), _on_correlated_event)
+            _handle_raw_event(*item)
         except Exception as exc:
             logger.error("Event pipeline error for %s: %s", item[1], exc)
         finally:

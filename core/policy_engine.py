@@ -39,15 +39,40 @@ def rule(rule_id: str):
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))     # Windows file names ignore case
+
+
+def _covering_entries(path: str) -> Set[str]:
+    """Entries of the protected-files list that cover path (the file itself or a folder above it)."""
+    if not path:
+        return set()
+    target = _norm(path)
+    return {p for p in map(_norm, config.PROTECTED_FILES) if target == p or target.startswith(p + os.sep)}
+
+
 def _is_protected(path: str) -> bool:
     """True if path is in the protected-files list."""
-    if not path:
-        return False
-    abs_path = os.path.abspath(path)
-    for p in config.PROTECTED_FILES:
-        if abs_path == os.path.abspath(p) or abs_path.startswith(os.path.abspath(p) + os.sep):
-            return True
-    return False
+    return bool(_covering_entries(path))
+
+
+def leaves_protection(old_path: str, new_path: str) -> bool:
+    """
+    Does renaming old_path to new_path take it out of a protected entry? A rename inside
+    a protected folder does not: that is how editors save, and the new name is flagged
+    as a change anyway.
+    """
+    return bool(_covering_entries(old_path) - _covering_entries(new_path))
+
+
+def loses_sensitive_extension(old_path: str, new_path: str) -> bool:
+    return _has_sensitive_ext(old_path) and not _has_sensitive_ext(new_path)
+
+
+def protected_entries_under(folder: str) -> list:
+    """Protected files and folders located somewhere below folder."""
+    prefix = _norm(folder) + os.sep
+    return [os.path.abspath(p) for p in config.PROTECTED_FILES if _norm(p).startswith(prefix)]
 
 
 def _has_sensitive_ext(path: str) -> bool:
@@ -67,11 +92,11 @@ def _is_authorized_user(username: str, path: str) -> bool:
 
 @rule("PROTECTED_DELETE")
 def rule_protected_delete(ev: dict) -> Optional[Tuple[str, str, str]]:
-    """PROTECTED_DELETE: Protected file was deleted."""
-    if ev.get("operation") == "DELETE" and _is_protected(ev.get("file_path", "")):
-        return (SEV_CRITICAL,
-                f"Protected file deleted: {ev['file_path']}",
-                "PROTECTED_DELETE")
+    """PROTECTED_DELETE: Protected file was deleted, or renamed or moved to another name."""
+    moved_to = ev.get("moved_to")
+    if (ev.get("operation") == "DELETE" or moved_to) and _is_protected(ev.get("file_path", "")):
+        what = f"renamed or moved away: {ev['file_path']} -> {moved_to}" if moved_to else f"deleted: {ev['file_path']}"
+        return (SEV_CRITICAL, f"Protected file {what}", "PROTECTED_DELETE")
     return None
 
 
@@ -127,6 +152,10 @@ def rule_perm_change(ev: dict) -> Optional[Tuple[str, str, str]]:
 def rule_sensitive_extension(ev: dict) -> Optional[Tuple[str, str, str]]:
     """SENSITIVE_EXT: A file with a sensitive extension was created, changed or deleted."""
     if _has_sensitive_ext(ev.get("file_path", "")):
+        if ev.get("moved_to"):
+            return (SEV_HIGH,
+                    f"Sensitive file type renamed to a different type: {ev['file_path']} -> {ev['moved_to']}",
+                    "SENSITIVE_EXT")
         return (SEV_HIGH,
                 f"Sensitive file type created, changed or deleted: {ev.get('file_path')}",
                 "SENSITIVE_EXT")
@@ -160,10 +189,13 @@ def rule_fim_hash_mismatch(ev: dict) -> Optional[Tuple[str, str, str]]:
 
 @rule("FIM_FILE_DELETED")
 def rule_fim_file_deleted(ev: dict) -> Optional[Tuple[str, str, str]]:
-    """FIM_FILE_DELETED: Monitored baseline file was deleted."""
+    """FIM_FILE_DELETED: Monitored baseline file was deleted, or renamed or moved to another name."""
     if ev.get("fim_anomaly") == "FILE_DELETED":
+        moved_to = ev.get("moved_to")
+        what = (f"renamed or moved away: {ev.get('file_path')} -> {moved_to}" if moved_to
+                else f"deleted: {ev.get('file_path')}")
         return (SEV_CRITICAL,
-                f"File integrity violation: Approved baseline file was deleted: {ev.get('file_path')}",
+                f"File integrity violation: Approved baseline file was {what}",
                 "FIM_FILE_DELETED")
     return None
 

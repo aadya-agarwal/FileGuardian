@@ -97,7 +97,7 @@ flowchart TB
 * **Baseline Manager**: Establishes cryptographic ground-truth for monitored folders including file size, octal permissions, ownership (`owner:grp`), and cryptographic digest.
 * **Drift & Tamper Detection**:
   - `FIM_HASH_MISMATCH` (**CRITICAL**): Content alteration post-baseline.
-  - `FIM_FILE_DELETED` (**CRITICAL**): Monitored file removed from disk.
+  - `FIM_FILE_DELETED` (**CRITICAL**): Monitored file deleted, or renamed or moved away (also when a folder above it is).
   - `FIM_METADATA_DRIFT` (**HIGH**): Permissions or owner changed compared with the baseline.
 * **On-Demand & Automated Auditing**: Trigger instant FIM scans from the UI or API and review differential reports.
 
@@ -117,7 +117,7 @@ flowchart TB
   - `REPEATED_ACCESS`: Flags one file changing too often (default: 10 change events in 60 seconds). Counts changes, not reads.
   - `SENSITIVE_EXT`: Flags creation/modification of sensitive files (`.pem`, `.key`, `.passwd`, `.shadow`).
   - `PROTECTED_MODIFY`: Flags every change to a protected file, unless it provably came from a process on the approved list.
-  - `PROTECTED_DELETE`: Generates high-severity alerts on protected file removal.
+  - `PROTECTED_DELETE` (**CRITICAL**): Protected file deleted, or renamed or moved away (also when a folder above it is).
   - `UNAUTHORIZED_USER`: Alerts on unapproved UID/username access.
   - `PERMISSION_DRIFT`: Flags world-writable files (Linux/macOS; Windows has no POSIX mode bits).
   - `PERM_CHANGE`, `FIM_HASH_MISMATCH`, `FIM_FILE_DELETED`, `FIM_METADATA_DRIFT`: see the FIM section above.

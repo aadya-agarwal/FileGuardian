@@ -35,6 +35,8 @@ def _make_key(ev: dict) -> str:
         "CLOSE_WRITE": "MODIFY",
         "ATTRIB":      "CHMOD",
     }.get(op, op)
+    if ev.get("moved_to"):
+        op_bucket += "::AWAY"     # a file renamed away, then replaced by another rename: two facts
     return f"{path}::{op_bucket}"
 
 

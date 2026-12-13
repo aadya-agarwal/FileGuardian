@@ -11,6 +11,7 @@ Architecture:
 - Lifecycle: Fresh connection per operation with automatic cleanup in finally block.
 - Schema: Seamless forward-compatible migrations preserving all historical events.
 """
+import os
 import sqlite3
 import threading
 import time
@@ -284,14 +285,14 @@ def init_db():
 
                 # Seed policy rules including new FIM rules
                 rules = [
-                    ("PROTECTED_DELETE",    "Protected file deleted",                                1, None),
+                    ("PROTECTED_DELETE",    "Protected file deleted, renamed or moved away",         1, None),
                     ("PROTECTED_MODIFY",    "Protected file changed (unless by an approved process)", 1, None),
                     ("REPEATED_ACCESS",     "One file changed more often than the threshold allows",  1, 10),
                     ("PERM_CHANGE",         "File permissions changed unexpectedly",                  1, None),
-                    ("SENSITIVE_EXT",       "File with a sensitive extension created, changed or deleted", 1, None),
+                    ("SENSITIVE_EXT",       "File with a sensitive extension created, changed, renamed or deleted", 1, None),
                     ("UNAUTHORIZED_USER",   "Blocklisted user changed a protected file",             1, None),
                     ("FIM_HASH_MISMATCH",   "File integrity violation: Content SHA-256 altered",     1, None),
-                    ("FIM_FILE_DELETED",    "File integrity violation: Monitored baseline deleted",   1, None),
+                    ("FIM_FILE_DELETED",    "File integrity violation: Baseline file deleted or renamed", 1, None),
                     ("FIM_METADATA_DRIFT",  "File integrity violation: Permission/owner drift",       1, None),
                     ("PERMISSION_DRIFT",    "Overly permissive or world-writable mode detected",      1, None),
                 ]
@@ -674,6 +675,19 @@ def get_fim_baseline(file_path: str = None) -> list:
             return [dict(r) for r in rows]
     except Exception as exc:
         logger.error("get_fim_baseline failed: %s", exc)
+        return []
+
+
+def get_fim_paths_at_or_under(path: str) -> list:
+    """Baselined paths equal to path or below it (one index lookup, cheap enough to run per event)."""
+    prefix = path.rstrip(os.sep) + os.sep
+    try:
+        with get_read_db() as conn:
+            rows = conn.execute("SELECT file_path FROM fim_baseline WHERE file_path = ? OR (file_path > ? AND file_path < ?)",
+                                (path, prefix, prefix[:-1] + chr(ord(os.sep) + 1))).fetchall()
+            return [r["file_path"] for r in rows]
+    except Exception as exc:
+        logger.error("get_fim_paths_at_or_under failed: %s", exc)
         return []
 
 
