@@ -66,7 +66,7 @@ def _settle(folder):
     monitor.drain(timeout=1)
 
 
-# ".log" and the probe prefix are names FileGuardian ignores: they must not hide the rename
+# The probe prefix is a name FileGuardian ignores (and ".log" used to be): it must not hide the rename
 @pytest.mark.parametrize("new_name", ["harmless.txt", "harmless.log", ".fileguardian-probe-x"])
 def test_renaming_a_protected_file_is_flagged(folder, new_name):
     path = _write(folder, "payroll.csv")

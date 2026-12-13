@@ -75,6 +75,11 @@ def protected_entries_under(folder: str) -> list:
     return [os.path.abspath(p) for p in config.PROTECTED_FILES if _norm(p).startswith(prefix)]
 
 
+def is_busy_file(path: str) -> bool:
+    """A log or database, see config.BUSY_FILE_SUFFIXES."""
+    return path.lower().endswith(config.BUSY_FILE_SUFFIXES)
+
+
 def _has_sensitive_ext(path: str) -> bool:
     if not path:
         return False
@@ -128,6 +133,8 @@ def rule_protected_modify(ev: dict) -> Optional[Tuple[str, str, str]]:
 def rule_repeated_access(ev: dict) -> Optional[Tuple[str, str, str]]:
     """REPEATED_ACCESS: One file changed too often. Counts changes only; reads are not visible to FileGuardian."""
     path = ev.get("file_path", "")
+    if is_busy_file(path):
+        return None
     inc  = ev.get("access_count", 1)
     count = record_access(path, count=inc)
     threshold = config.REPEATED_ACCESS_THRESHOLD

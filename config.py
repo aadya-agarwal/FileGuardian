@@ -44,6 +44,9 @@ WATCH_RECURSIVE     = True
 EVENT_BUFFER_SECS   = 0.5   # dedup window
 EVENT_QUEUE_SIZE    = 10_000  # max raw events buffered before the pipeline drops (and counts) them
 HASH_MAX_BYTES      = 256 * 1024 * 1024  # files larger than this are not hashed on every event
+# Logs and databases change all the time by design. They are watched like any other file, but
+# they do not count towards the repeated-change rule and are only hashed if baselined.
+BUSY_FILE_SUFFIXES  = (".log", ".db", ".db-wal", ".db-shm", ".db-journal")
 WATCH_EVENT_LATENCY = 0.1     # seconds watchdog 7 may batch OS events on Windows (its default is 1 s)
 ATTR_BASELINE_MAX   = 50_000  # files whose permissions are remembered at start, to tell chmod from touch
 # psutil open_files() across every process takes tens of seconds on Windows (measured ~48 s),

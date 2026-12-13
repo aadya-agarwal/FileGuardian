@@ -90,6 +90,7 @@ flowchart TB
 ### 1. 🔍 Real-Time Filesystem Monitoring
 * **Kernel Event Ingestion**: Direct integration with platform-native event subsystems via `watchdog` (`inotify` on Linux, `ReadDirectoryChangesW` on Windows, `kqueue` on macOS).
 * **Full Event Lifecycles**: Captures `CREATE`, `MODIFY`, `DELETE` and `RENAME` for files and folders. Folder "modified" notifications are ignored because the child file's own event already reports the change.
+* **Only its own files are ignored**: FileGuardian skips its own data and log folders (recording an event writes there, which would loop). Other databases and logs are watched, but because they change constantly they don't count towards `REPEATED_ACCESS` and are only hashed if you baseline them.
 * **Smart Deduplication**: A 150 ms window merges the several raw OS notifications one logical write produces, keeping an exact access count.
 
 ### 2. 🔐 Cryptographic File Integrity Monitoring (FIM)

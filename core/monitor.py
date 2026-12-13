@@ -185,13 +185,25 @@ def _start_attr_baseline(root: str) -> None:
 
 
 def _is_internal_path(abs_path: str) -> bool:
-    """FileGuardian's own database and log files must never generate events."""
-    if abs_path.endswith((".db", ".db-wal", ".db-shm", ".log")):
+    """
+    FileGuardian's own data and log folders must never generate events: recording an event
+    writes to them, which would be the next event, forever. Everything else is watched,
+    including other programs' databases and logs.
+    """
+    own_dirs = [os.path.normcase(os.path.abspath(d)) for d in (config.DATA_DIR, config.LOG_DIR)]
+
+    def inside(path: str) -> bool:
+        return any(path == d or path.startswith(d + os.sep) for d in own_dirs)
+
+    path = os.path.normcase(abs_path)
+    if inside(path):
         return True
-    for d in (config.DATA_DIR, config.LOG_DIR):
-        d = os.path.abspath(d)
-        if abs_path == d or abs_path.startswith(d + os.sep):
-            return True
+    # The watched folder may reach ours through a link. Resolving every path would be slow,
+    # so only names that could be our database or log are resolved.
+    own_names = tuple(os.path.normcase(os.path.basename(p)) for p in (config.DB_PATH, config.LOG_FILE))
+    if os.path.basename(path).startswith(own_names):
+        own_dirs = [os.path.normcase(os.path.realpath(d)) for d in own_dirs]
+        return inside(os.path.normcase(os.path.realpath(abs_path)))
     return False
 
 
@@ -248,7 +260,7 @@ class _FileGuardianHandler(FileSystemEventHandler):
         abs_path = os.path.abspath(path)
         if op == "RENAME" and watchdog_ev.src_path:
             # Before the filters below: renaming a file to a name FileGuardian ignores
-            # (x.log, a probe name) must not hide that the original is gone.
+            # (a probe name, our own data folder) must not hide that the original is gone.
             old_path = os.path.abspath(watchdog_ev.src_path)
             if old_path != abs_path and not _is_internal_path(old_path):
                 self._enqueue(old_path, _MOVED_AWAY, abs_path)
@@ -455,7 +467,9 @@ def _enrich_integrity(ev: dict) -> None:
     """
     abs_path = ev["file_path"]
     op = ev.get("operation")
-    if op != "DELETE" and os.path.isfile(abs_path):
+    # Busy files are skipped: hashing a growing log on every line is wasted work, and on
+    # Windows an open handle can get in the way of the program that owns the file.
+    if op != "DELETE" and not policy_engine.is_busy_file(abs_path) and os.path.isfile(abs_path):
         if (ev.get("file_size") or 0) <= config.HASH_MAX_BYTES:
             ev["sha256"] = fim.calculate_sha256(abs_path)
 
