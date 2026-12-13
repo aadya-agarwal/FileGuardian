@@ -1,6 +1,6 @@
 # 🛡️ FileGuardian
 
-**Real-time file monitoring and integrity checking for Linux and Windows.** FileGuardian watches a folder, works out which process touched each file, verifies SHA-256 integrity against an approved baseline, flags suspicious behaviour with a rule engine, and groups related alerts into incidents, all shown live in a web dashboard.
+**Real-time file monitoring and integrity checking for Linux and Windows.** FileGuardian watches a folder, records every change, checks files against an approved SHA-256 baseline, flags suspicious changes with a rule engine, and groups related alerts into incidents, all shown live in a web dashboard. It names the process behind a change only when the operating system gives evidence for it, and says `UNVERIFIED` when it doesn't (see [Known limitations](#known-limitations)).
 
 [![CI](https://github.com/aadya-agarwal/FileGuardian/actions/workflows/ci.yml/badge.svg)](https://github.com/aadya-agarwal/FileGuardian/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.14-blue)
@@ -85,13 +85,13 @@ flowchart TB
 
 ---
 
-## ✨ Core Features & Technical Highlights
+## ✨ Features
 
 ### 1. 🔍 Real-Time Filesystem Monitoring
-* **Kernel Event Ingestion**: Direct integration with platform-native event subsystems via `watchdog` (`inotify` on Linux, `ReadDirectoryChangesW` on Windows, `kqueue` on macOS).
-* **Full Event Lifecycles**: Captures `CREATE`, `MODIFY`, `DELETE` and `RENAME` for files and folders. Folder "modified" notifications are ignored because the child file's own event already reports the change.
+* **Native OS events**: uses `inotify` on Linux and `ReadDirectoryChangesW` on Windows, through `watchdog`.
+* **Full Event Lifecycles**: Captures `CREATE`, `MODIFY`, `DELETE`, `RENAME` and `CHMOD` (permission changes) for files and folders. Folder "modified" notifications are ignored because the child file's own event already reports the change.
 * **Only its own files are ignored**: FileGuardian skips its own data and log folders (recording an event writes there, which would loop). Other databases and logs are watched, but because they change constantly they don't count towards `REPEATED_ACCESS` and are only hashed if you baseline them.
-* **Smart Deduplication**: A 150 ms window merges the several raw OS notifications one logical write produces, keeping an exact access count.
+* **Smart Deduplication**: A 150 ms window merges the several raw OS notifications one logical write produces, keeping a count of them.
 
 ### 2. 🔐 Cryptographic File Integrity Monitoring (FIM)
 * **Chunked Streaming SHA-256**: Hashes files in 64 KB streaming blocks (`hashlib.sha256()`) without loading entire large binaries into memory.
@@ -100,53 +100,53 @@ flowchart TB
   - `FIM_HASH_MISMATCH` (**CRITICAL**): Content alteration post-baseline.
   - `FIM_FILE_DELETED` (**CRITICAL**): Monitored file deleted, or renamed or moved away (also when a folder above it is).
   - `FIM_METADATA_DRIFT` (**HIGH**): Permissions or owner changed compared with the baseline.
-* **On-Demand & Automated Auditing**: Trigger instant FIM scans from the UI or API and review differential reports.
+* **Live checks and full scans**: every change to a baselined file is compared as it happens; a full scan of the baseline runs on demand from the UI or API (there is no scheduler yet).
 
 ### 3. 🎯 Multi-Tier Process Attribution & Lineage
 * **Attribution Pipeline**:
-  - **Tier 1 (Auditd Netlink)**: Matches kernel `auditd` syscall records when active.
+  - **Tier 1 (auditd, Linux)**: Reads kernel audit records from `/var/log/audit/audit.log` when `auditd` is running.
   - **Tier 2 (/proc File Descriptor Traversal)**: Inspects `/proc/<pid>/fd` descriptor symlinks right after the event (Linux). On Windows this tier is off by default because scanning every process's handles is too slow per event.
 * **Process Lineage**: Resolves full executable path (`exe`), parent process ID (`ppid`), parent executable name (`parent_name`), command-line arguments (`cmdline`), UID, and username.
 * **Strict Confidence Scoring**: Explicitly rates attribution certainty:
-  - `VERIFIED`: Exact kernel syscall match.
-  - `MEDIUM`: Active `/proc` descriptor match at event timestamp.
-  - `UNVERIFIED`: Ephemeral command terminated before kernel polling window.
+  - `VERIFIED`: From a kernel audit record.
+  - `MEDIUM`: A process had the file open just after the event.
+  - `UNVERIFIED`: No evidence of who made the change. Normal on Windows, and for short commands on Linux that exit before they can be seen.
 * **Zero Fabrication Principle**: FileGuardian never fabricates synthetic PIDs or processes for short-lived shell utilities (e.g., `touch`, `rm`).
 
-### 4. ⚡ Heuristic Policy Engine & Security Rules
+### 4. ⚡ Policy Engine & Security Rules
 * Evaluates events against active security policies in real time:
   - `REPEATED_ACCESS`: Flags one file changing too often (default: 10 change events in 60 seconds). Counts changes, not reads.
-  - `SENSITIVE_EXT`: Flags creation/modification of sensitive files (`.pem`, `.key`, `.passwd`, `.shadow`).
+  - `SENSITIVE_EXT`: Flags sensitive file types being created, changed, renamed or deleted (`.pem`, `.key`, `.passwd`, `.shadow`).
   - `PROTECTED_MODIFY`: Flags every change to a protected file, unless it provably came from a process on the approved list.
   - `PROTECTED_DELETE` (**CRITICAL**): Protected file deleted, or renamed or moved away (also when a folder above it is).
-  - `UNAUTHORIZED_USER`: Alerts on unapproved UID/username access.
+  - `UNAUTHORIZED_USER`: Flags a blocklisted user changing a protected file. Needs a known user, so it depends on process attribution.
   - `PERMISSION_DRIFT`: Flags world-writable files (Linux/macOS; Windows has no POSIX mode bits).
-  - `PERM_CHANGE`, `FIM_HASH_MISMATCH`, `FIM_FILE_DELETED`, `FIM_METADATA_DRIFT`: see the FIM section above.
+  - `PERM_CHANGE`: Flags any permission or attribute change.
+  - `FIM_HASH_MISMATCH`, `FIM_FILE_DELETED`, `FIM_METADATA_DRIFT`: see the FIM section above.
 * **Dynamic Persistence**: Toggle rules on/off or change thresholds live from the Web UI or REST API without restarting the server.
-* **Administrative Audit Trail**: Every policy change is recorded with administrator identity, timestamp, rule ID, and before/after diff in `policy_audit_trail`.
+* **Administrative Audit Trail**: Every policy change is recorded with the signed-in account, time, and old and new values in `policy_audit_trail`.
 
 ### 5. ⏳ Security Incident Timeline & Temporal Correlation
 * **Automatic Correlation**: Clusters related suspicious events within a configurable window (default 300 s) into structured incident tickets (`INC-YYYYMMDD-HHMMSS-mmm-xxxxxxxx`), grouped by the same target file or the same attributed process.
-* **Grouping Dimensions**: Groups by target file path, target directory hierarchy, or responsible process identity.
 * **Fact vs. Hypothesis Separation**: Strictly separates concrete filesystem facts (timestamp, path, user, operation) from heuristic correlation hypotheses in the incident timeline.
 * **Incident Lifecycle**: Manage incident status (`OPEN`, `INVESTIGATING`, `RESOLVED`, `FALSE_POSITIVE`).
 
 ### 6. 🚨 Alert Triage & Response Workflow
 * **Triage Lifecycle**: Track alerts through `NEW` ➔ `ACKNOWLEDGED` ➔ `INVESTIGATING` ➔ `RESOLVED` / `FALSE_POSITIVE`.
 * **Accountability & Notes**: Operators can assign responses, submit investigation notes, and timestamp resolutions.
-* **Live SSE Broadcast & Notifications**: Dispatches real-time Server-Sent Events to the browser at `/api/stream`, triggering native browser audio/visual notifications.
+* **Live SSE Broadcast & Notifications**: Dispatches real-time Server-Sent Events to the browser at `/api/stream`, with optional desktop notifications.
 
 ### 7. 🛡️ High-Concurrency SQLite WAL Engine
 * **SQLite 3 with WAL Mode**: Configured with `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 60000;`, and `PRAGMA synchronous = NORMAL;`.
-* **Re-Entrant Mutex (`_write_lock`)**: Serializes write operations in-memory across threads with exponential backoff retries.
-* **Concurrent Reads**: Unblocked, concurrent reads directly from SQLite WAL without read-lock contention.
-* **Non-Destructive Migrations**: Automated forward schema migrations safely preserve all historical event data.
+* **Re-Entrant Mutex (`_write_lock`)**: Serializes write operations in-memory across threads, with retries if the database is busy.
+* **Concurrent Reads**: WAL mode lets pages read while events are being written.
+* **Migrations**: New columns are added to existing databases on start, keeping old events.
 
 ### 8. 📊 In-Engine Benchmarking & Telemetry
-* **Latency Percentile Telemetry**: Calculates exact latency distributions (**p50**, **p90**, **p95**, **p99**, min, max, mean).
+* **Latency percentiles**: The built-in benchmark reports p50, p90, p95, p99, min, max and mean for rule evaluation plus the database write.
 * **Throughput Profiling**: Measures events processed per second (EPS) and database insertion latency.
 * **Resource Monitoring**: Live background sampler measures CPU utilization and RSS memory footprint via `psutil`.
-* **Zero Event Loss Guarantee**: Asserts zero dropped events under high burst loads.
+* **Dropped events are counted**: If a burst overfills the event queue, the number lost is shown in `/api/performance` instead of being hidden.
 
 ### 9. 📤 Forensic Evidence & Sanitized Export
 * **CWE-1236 Hardened**: Implements CSV Formula Injection protection. Fields beginning with dangerous characters (`=`, `+`, `-`, `@`, `\t`, `\r`) are automatically neutralized with a leading single quote (`'`).
@@ -157,14 +157,16 @@ flowchart TB
 ## 📁 Repository Structure
 
 ```
-Os Project/
+FileGuardian/
 ├── app.py                      # Flask web application entry point & performance sampler
 ├── config.py                   # Central configuration & cross-platform path defaults
 ├── fileguardian_cli.py         # Standalone ANSI color terminal monitoring CLI
 ├── pyproject.toml              # Package metadata and dependencies (single source)
 ├── requirements.txt            # Shim: installs the project from pyproject.toml
 ├── setup.sh                    # Automated environment setup script
-├── analysis_results.md         # Comprehensive engineering report & verification guide
+├── Dockerfile, render.yaml     # Container image and live-demo hosting
+├── conftest.py                 # Points the tests at a temporary data folder
+├── analysis_results.md         # Original 2.0 project report (kept for history)
 ├── FileGuardian_Review1.pptx   # Project presentation & architecture slides
 │
 ├── core/                       # Core system logic & monitoring modules
@@ -177,7 +179,11 @@ Os Project/
 │   ├── benchmarking.py         # Performance benchmark executor (latency percentiles)
 │   ├── exporter.py             # CWE-1236 hardened forensic CSV/JSON exporter
 │   ├── event_correlator.py     # Low-level event window correlator
-│   └── audit_monitor.py        # Linux auditd netlink log parser with graceful fallback
+│   ├── audit_monitor.py        # Reads the Linux auditd log when it is available
+│   ├── auth.py, ratelimit.py   # Accounts, roles, sessions and sign-in limits
+│   ├── security.py             # CSRF, Host/Origin checks and session settings
+│   ├── paths.py                # Which paths the dashboard may look at
+│   └── demo.py                 # Self-playing demo and the sandbox attacks
 │
 ├── database/                   # High-concurrency persistence layer
 │   ├── __init__.py             # Database package exports
@@ -186,6 +192,7 @@ Os Project/
 ├── routes/                     # Flask Web HTTP & API routing
 │   ├── __init__.py             # Routes package exports
 │   ├── api.py                  # REST API endpoints, SSE stream, exports, rules
+│   ├── auth.py                 # Sign-in, setup and account management
 │   └── pages.py                # HTML view controllers (Dashboard, Live, FIM, Incidents)
 │
 ├── templates/                  # Jinja2 HTML templates (Modern Glassmorphic Dark UI)
@@ -198,6 +205,7 @@ Os Project/
 │   ├── fim.html                # Baseline management, on-demand scan & drift table
 │   ├── files.html              # Monitored files list and unique path directory
 │   ├── file_detail.html        # Single-file deep dive, permission history & audit trail
+│   ├── login.html, setup.html  # Sign-in and first-run account setup
 │   ├── analytics.html          # Telemetry charts, benchmark runner & latency percentiles
 │   └── settings.html           # Dynamic policy toggles, threshold editor & audit trail
 │
@@ -208,15 +216,11 @@ Os Project/
 ├── scripts/                    # Utilities & system verification scripts
 │   ├── check_environment.py    # Pre-flight environment & platform diagnostics
 │   ├── generate_demo_events.py # Safe filesystem event generator for testing
+│   ├── manage_users.py         # Account management from a terminal
 │   └── setup_audit.sh          # Linux auditd rule configuration script
 │
 ├── tests/                      # Comprehensive verification & regression test suite
-│   ├── test_suite.py           # 13 core requirement unit & integration tests
-│   ├── test_v2_features.py     # 9 unit tests for FIM, attribution, incidents, exporter
-│   ├── test_v2_regression.py   # 17 end-to-end specification verification tests
-│   ├── test_web_endpoints.py   # 26 web route & REST endpoint HTTP tests
-│   ├── stress_test_db.py       # High-concurrency SQLite burst stress tester
-│   └── test_live_e2e.py        # Live filesystem tampering & incident verification
+│                               # (see "Testing" below for what each file covers)
 │
 ├── data/                       # Database storage (auto-created)
 │   └── fileguardian.db         # SQLite database file (WAL mode)
@@ -233,17 +237,18 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
 
 | Table Name | Description | Key Columns |
 |---|---|---|
-| `events` | Real OS file access events | `id`, `timestamp`, `file_path`, `operation`, `pid`, `process_name`, `cmdline`, `username`, `uid`, `permissions`, `perm_octal`, `status`, `severity`, `rule_id`, `exe`, `ppid`, `parent_name`, `attribution_confidence`, `sha256` |
+| `events` | Recorded file changes | `id`, `timestamp`, `file_path`, `operation`, `pid`, `process_name`, `cmdline`, `username`, `uid`, `permissions`, `perm_octal`, `status`, `severity`, `rule_id`, `exe`, `ppid`, `parent_name`, `attribution_confidence`, `sha256` |
 | `fim_baseline` | Cryptographic ground-truth records | `id`, `file_path`, `sha256`, `file_size`, `perm_octal`, `owner`, `grp`, `is_directory`, `updated_at` |
 | `fim_scans` | Historical FIM scan execution logs | `id`, `timestamp`, `total_files`, `mismatches`, `missing_files`, `metadata_drifts`, `status`, `summary` |
 | `incidents` | Correlated security incident groups | `id`, `incident_id`, `title`, `severity`, `status`, `created_at`, `updated_at`, `primary_entity`, `event_count`, `summary` |
 | `incident_events` | Many-to-many join between incidents & events | `incident_id`, `event_id`, `added_at` |
 | `policy_rules` | Security policy definitions and thresholds | `id`, `rule_id`, `description`, `enabled`, `threshold`, `created_at` |
 | `policy_config` | Dynamic key-value system settings | `key`, `value`, `description`, `updated_at`, `updated_by` |
-| `policy_audit_trail` | Immutable admin policy audit log | `id`, `action`, `rule_id`, `old_value`, `new_value`, `user`, `timestamp` |
-| `alert_acknowledgements` | Alert triage and operator resolution notes | `id`, `event_id`, `status`, `ack_by`, `ack_at`, `notes` |
+| `policy_audit_trail` | Log of policy, baseline and account changes (not yet tamper-evident) | `id`, `timestamp`, `action`, `user`, `target`, `old_value`, `new_value`, `reason` |
+| `alert_acknowledgements` | Alert triage and operator resolution notes | `id`, `event_id`, `timestamp`, `user`, `old_status`, `new_status`, `notes` |
 | `perf_samples` | System telemetry & resource metrics | `id`, `timestamp`, `cpu_pct`, `mem_mb`, `events_sec`, `db_insert_ms` |
 | `monitored_paths` | Active directory watch roots | `id`, `path`, `active`, `added_at` |
+| `users` | Dashboard accounts (scrypt password hashes) | `username`, `role`, `created_at`, `last_login_at`, `session_version` |
 
 ---
 
@@ -254,14 +259,15 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
 * **Operating System**: 
   - Linux (Ubuntu 20.04/22.04/24.04 LTS native or WSL2)
   - Windows (10/11)
-  - macOS (12+)
-* **Permissions**: Standard user permissions for basic monitoring; `sudo` optional on Linux for `auditd` netlink integration.
+  - macOS may work (watchdog supports it) but is not tested
+* **Permissions**: Standard user permissions for basic monitoring; `sudo` optional on Linux, to set up `auditd` and read its log.
 
 ### Installation
 
-1. **Clone or Navigate to the Repository**:
+1. **Clone the Repository**:
    ```bash
-   cd "Os Project"
+   git clone https://github.com/aadya-agarwal/FileGuardian.git
+   cd FileGuardian
    ```
 
 2. **Create and Activate a Virtual Environment** (Optional but recommended):
@@ -333,12 +339,12 @@ python scripts/generate_demo_events.py
 This utility safely executes a controlled sequence of real filesystem actions:
 1. `CREATE` — Creates `test_document.txt`.
 2. `WRITE/MODIFY` — Appends timestamped content.
-3. `READ` — Reads the file.
+3. `READ` — Reads the file (leaves no event: FileGuardian sees changes, not reads).
 4. `RENAME` — Moves file to `renamed_document.txt`.
 5. `PERMISSION CHANGE` — Tests `chmod 0600` and restoration to `0644`.
-6. `REPEATED ACCESS` — Generates a rapid burst (>10 ops) to trigger `REPEATED_ACCESS` alert.
+6. `REPEATED CHANGES` — Generates a rapid burst (12 writes) to trigger `REPEATED_ACCESS` alert.
 7. `SENSITIVE EXTENSION` — Creates a `.pem` private key file to trigger sensitive extension policy.
-8. `PROTECTED FILE DELETE` — Deletes the sensitive file to trigger `PROTECTED_DELETE` incident.
+8. `SENSITIVE FILE DELETE` — Deletes the `.pem` file, flagged by the same rule.
 
 ---
 
@@ -359,7 +365,7 @@ The backend provides a comprehensive RESTful API under the `/api` prefix:
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/fim/baseline` | Retrieve current SHA-256 cryptographic baseline |
-| `POST` | `/api/fim/initialize` | Generate or re-initialize baseline for monitored path |
+| `POST` | `/api/fim/baseline/init` | Generate or re-initialize baseline for monitored path |
 | `POST` | `/api/fim/scan` | Trigger immediate baseline comparison scan |
 | `GET` | `/api/fim/scans` | Retrieve historical scan results and drift anomalies |
 
@@ -369,7 +375,7 @@ The backend provides a comprehensive RESTful API under the `/api` prefix:
 | `GET` | `/api/incidents` | List correlated security incidents (filter by status, severity) |
 | `GET` | `/api/incidents/<id>` | Full chronological incident timeline (events + metadata) |
 | `PUT` | `/api/incidents/<id>/status` | Update incident status (`OPEN`, `INVESTIGATING`, `RESOLVED`, `FALSE_POSITIVE`) |
-| `POST` | `/api/alerts/<id>/ack` | Triage alert (body: `{"status": "ACKNOWLEDGED", "operator": "admin", "notes": "..."}`) |
+| `POST` | `/api/alerts/<id>/ack` | Triage alert (body: `{"status": "ACKNOWLEDGED", "notes": "..."}`; the operator is the signed-in account) |
 
 ### Policy Configuration & Audit
 | Method | Endpoint | Description |
@@ -414,7 +420,7 @@ python tests/stress_test_db.py       # 500 concurrent inserts, expects 0 lock er
 python tests/test_live_e2e.py        # real disk tampering against FILEGUARDIAN_WATCH_DIR
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of the above on Ubuntu and Windows with Python 3.11, 3.12 and 3.14,
+CI (`.github/workflows/ci.yml`) runs lint, pytest, the regression suite and the database stress test on Ubuntu and Windows with Python 3.11, 3.12 and 3.14,
 then builds the Docker image and smoke-tests it.
 
 | Test Module | Scope |
@@ -423,6 +429,10 @@ then builds the Docker image and smoke-tests it.
 | `test_v2_features.py` | FIM SHA-256 chunking, drift detection, incident clustering, CSV sanitization |
 | `test_web_endpoints.py` | Dashboard routes, API endpoints, SSE generator, CSV/JSON exports |
 | `test_phase0_fixes.py` | Regression tests for the hardening fixes: CSRF, Host checks, path restrictions, input validation, watch-dir switching, permission rule on Windows, bounded memory, incident grouping |
+| `test_functional_fixes.py`, `test_rename_away.py`, `test_own_files.py` | Protected files: changed, renamed or moved away, databases and logs; path restrictions; rule thresholds |
+| `test_auth.py`, `test_xss.py` | Sign-in, roles, sessions, rate limits, and unescaped output in the dashboard |
+| `test_watch_readiness.py`, `test_attrib_events.py`, `test_live_feed.py` | No missed first changes, prompt events, permission changes, live event stream |
+| `test_demo_mode.py`, `test_cli.py` | Read-only demo and sandbox attacks, terminal monitor |
 | `test_v2_regression.py` | Full specification end-to-end verification (script) |
 | `stress_test_db.py` | SQLite WAL concurrency under 500 burst transactions (script) |
 | `test_live_e2e.py` | Real disk tampering, sensitive deletion, incident aggregation (script) |
@@ -469,6 +479,6 @@ served by waitress instead of the Flask development server.
 
 ## 📄 License & Academic Attribution
 
-This project was developed for an **Operating Systems & Systems Security Project**. 
+This project was developed for an **Operating Systems & Systems Security Project**.
 
 All rights reserved © 2024–2026. Built with Python, Flask, Watchdog, SQLite, and modern web standards.

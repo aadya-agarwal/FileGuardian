@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FileGuardian 2.0 – Full System Regression & Verification Suite
+FileGuardian – Full System Regression & Verification Suite
 Directly tests and records PASS / FAIL / BLOCKED for all 17 minimum verification requirements
 specified in Section 11 of the system specifications.
 """
@@ -23,7 +23,7 @@ from app import app as flask_app
 
 def run_full_verification():
     print("=" * 70)
-    print("  FileGuardian 2.0 — Comprehensive Verification & Regression Suite")
+    print("  FileGuardian — Comprehensive Verification & Regression Suite")
     print("=" * 70)
 
     results = {}

@@ -1,0 +1,33 @@
+"""The README and the version label must match the code: both had drifted from it."""
+import os
+import re
+
+import config
+from app import app as flask_app
+
+with open(os.path.join(config.BASE_DIR, "README.md"), encoding="utf-8") as fh:
+    README = fh.read()
+
+
+def test_every_api_endpoint_in_the_readme_exists():
+    def shape(path):
+        return re.sub(r"<[^>]+>", "<>", path)
+
+    real = {(method, shape(rule.rule)) for rule in flask_app.url_map.iter_rules() for method in rule.methods}
+    documented = re.findall(r"^\| `(GET|POST|PUT|DELETE)` \| `([^`]+)`", README, re.M)
+    assert len(documented) > 20
+    assert [d for d in documented if (d[0], shape(d[1])) not in real] == []
+
+
+def test_every_file_in_the_readme_tree_exists():
+    tree = README.split("## 📁 Repository Structure")[1].split("```")[1]
+    tracked = {name for _, _, files in os.walk(config.BASE_DIR) for name in files}
+    named = {n for line in tree.splitlines() for n in re.findall(r"[\w./-]+\.(?:py|html|js|css|sh|md|toml|yaml|txt|pptx)\b",
+                                                                 line.split("#")[0])}
+    assert len(named) > 30
+    assert sorted(n for n in named if os.path.basename(n) not in tracked) == []
+
+
+def test_dashboard_shows_the_one_version_number():
+    html = flask_app.test_client().get("/").get_data(as_text=True)
+    assert f">{config.VERSION}</span>" in html and "2.0" not in html.split("<main")[0]

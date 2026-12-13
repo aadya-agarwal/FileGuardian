@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}FileGuardian 2.0{% endblock %} – Linux File Security Monitoring</title>
-  <meta name="description" content="Advanced Linux File Security Monitoring, Process Attribution, Cryptographic FIM, and Incident Investigation System." />
+  <title>{% block title %}FileGuardian{% endblock %} – File Security Monitoring</title>
+  <meta name="description" content="Real-time file change monitoring, SHA-256 integrity checking, alerts and incident timelines for Linux and Windows." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -51,7 +51,7 @@
 <nav class="sidebar" id="sidebar">
   <div class="sidebar-brand">
     <span class="brand-icon">🛡</span>
-    <span class="brand-name">FileGuardian <span style="font-size:0.7rem; color:var(--accent); font-weight:700;">2.0</span></span>
+    <span class="brand-name">FileGuardian <span style="font-size:0.7rem; color:var(--accent); font-weight:700;">{{ version }}</span></span>
   </div>
   <ul class="nav-list">
     <li><a href="/" class="nav-link {% if request.path=='/' %}active{% endif %}"><span class="nav-icon">📊</span> Dashboard</a></li>

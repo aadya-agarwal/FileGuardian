@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Filesystem Monitor
+FileGuardian – Filesystem Monitor
 Uses watchdog (inotify on Linux) for real filesystem events,
 correlated with kernel telemetry when available, /proc file descriptor attribution,
 and cryptographic File Integrity Monitoring (FIM).

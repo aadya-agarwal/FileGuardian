@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Incident Correlation & Timeline Engine
+FileGuardian – Incident Correlation & Timeline Engine
 Groups correlated security alerts into evidenced incidents without inventing causal links.
 Maintains clear separation between raw observed facts and inferred correlation hypotheses.
 """

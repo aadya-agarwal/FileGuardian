@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 - Comprehensive Web & API Endpoint Verification
+FileGuardian - Comprehensive Web & API Endpoint Verification
 Tests all dashboard pages, API endpoints, export endpoints, and SSE setup.
 """
 import unittest

@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – High-Concurrency SQLite Database Layer
+FileGuardian – High-Concurrency SQLite Database Layer
 Implements WAL mode, busy timeout, connection lifecycle management,
 autocommit write transactions, thread-safe write serialization with retries,
 and automatic schema migration.

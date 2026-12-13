@@ -60,8 +60,8 @@
           <div style="font-size:1.3rem; font-weight:700;" id="b-res-mem-delta">—</div>
         </div>
         <div style="background:var(--bg-card); padding:10px 14px; border-radius:4px;">
-          <div style="font-size:0.75rem; color:var(--text-muted);">Events Dropped</div>
-          <div style="font-size:1.3rem; font-weight:700; color:var(--green);" id="b-res-dropped">0</div>
+          <div style="font-size:0.75rem; color:var(--text-muted);">Events Not Saved</div>
+          <div style="font-size:1.3rem; font-weight:700; " id="b-res-failed">—</div>
         </div>
       </div>
     </div>
@@ -132,7 +132,7 @@ function runLiveBenchmark() {
     document.getElementById('b-res-p99').innerText = r.latency_ms.p99 + ' ms';
     document.getElementById('b-res-db-p50').innerText = r.db_write_latency_ms.p50 + ' ms';
     document.getElementById('b-res-mem-delta').innerText = (r.system_resources.mem_delta_mb >= 0 ? '+' : '') + r.system_resources.mem_delta_mb + ' MB';
-    document.getElementById('b-res-dropped').innerText = r.dropped_count;
+    document.getElementById('b-res-failed').innerText = r.fail_count;
   })
   .catch(err => {
     btn.disabled = false;

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
-{% block page_title %}🛡 System Overview & File Security 2.0{% endblock %}
+{% block page_title %}🛡 System Overview & File Security{% endblock %}
 
 {% block content %}
 <!-- Quick Action & Export Bar -->
@@ -170,11 +170,11 @@
 
 <!-- Engine Status Info -->
 <div class="panel" style="margin-top:20px;">
-  <div class="panel-header">⚙ Linux System Security Architecture Status</div>
+  <div class="panel-header">⚙ System Status</div>
   <div class="panel-body info-grid">
     <div><strong>Monitored Path:</strong> <code id="dash-watchdir">{{ watch_dir }}</code></div>
-    <div><strong>OS Platform:</strong> <code id="platform-info">Linux Ubuntu 24.04 WSL2</code></div>
-    <div><strong>Filesystem Engine:</strong> <code>watchdog (inotify) + SHA-256 FIM Engine</code></div>
+    <div><strong>OS Platform:</strong> <code id="platform-info">{{ platform_name }}</code></div>
+    <div><strong>Filesystem Engine:</strong> <code>watchdog ({{ {'Linux': 'inotify', 'Windows': 'ReadDirectoryChangesW'}.get(platform_name, 'native events') }}) + SHA-256 FIM Engine</code></div>
     <div><strong>Storage Engine:</strong> <code>SQLite 3 (WAL Mode + Thread Mutex Serialization)</code></div>
   </div>
 </div>

@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Feature Verification Test Suite
+FileGuardian – Feature Verification Test Suite
 Tests:
 - File Integrity Monitoring (FIM SHA-256 calculation, baselining, hash mismatch, deletion, drift)
 - Process Attribution (exe, ppid, parent_name, attribution source & confidence)
@@ -35,7 +35,7 @@ class TestFileGuardianV2Features(unittest.TestCase):
 
     def test_fim_sha256_calculation(self):
         with tempfile.NamedTemporaryFile("w+", delete=False) as f:
-            f.write("FileGuardian 2.0 Secure Content Test")
+            f.write("FileGuardian Secure Content Test")
             temp_path = f.name
         try:
             h1 = fim.calculate_sha256(temp_path)
@@ -248,7 +248,7 @@ class TestFileGuardianV2Features(unittest.TestCase):
         self.assertIn("results", results)
         res_data = results["results"]
         self.assertEqual(res_data["total_events"], 50)
-        self.assertEqual(res_data["dropped_count"], 0)
+        self.assertEqual(res_data["fail_count"], 0)
         self.assertGreater(res_data["events_per_second"], 0)
         self.assertIn("latency_ms", res_data)
         self.assertIn("p50", res_data["latency_ms"])

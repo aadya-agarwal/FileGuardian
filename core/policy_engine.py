@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Policy / Suspicious-Access Detection Engine
+FileGuardian – Policy / Suspicious-Access Detection Engine
 Rule-based, transparent security evaluation.
 
 Each rule is a pure function (event dict) → (severity, reason, rule_id) or None.

@@ -3,12 +3,12 @@
 FileGuardian Demo Event Generator
 Performs safe filesystem operations in ~/FileGuardianDemo/ to test monitoring:
 - CREATE
-- READ
+- READ (leaves no event: FileGuardian sees changes, not reads)
 - WRITE/MODIFY
 - RENAME
 - PERMISSION CHANGE (chmod)
 - REPEATED ACCESS
-- PROTECTED FILE VIOLATION / DELETE
+- SENSITIVE FILE TYPE created and deleted
 """
 import os
 import sys
@@ -30,7 +30,7 @@ def run_demo(target_dir: str = None):
 
     test_file = os.path.join(demo_dir, "test_document.txt")
     renamed_file = os.path.join(demo_dir, "renamed_document.txt")
-    protected_file = os.path.join(demo_dir, "secret_key.pem")
+    key_file = os.path.join(demo_dir, "secret_key.pem")
 
     # 1. CREATE
     logger.info("1. Creating test file: %s", test_file)
@@ -73,16 +73,15 @@ def run_demo(target_dir: str = None):
         time.sleep(0.05)
     time.sleep(1)
 
-    # 6. SENSITIVE EXTENSION / PROTECTED FILE VIOLATION
-    logger.info("7. Creating protected file (.pem extension): %s", protected_file)
-    config.PROTECTED_FILES.append(protected_file)
-    with open(protected_file, "w") as f:
+    # 6. SENSITIVE EXTENSION
+    logger.info("7. Creating a file with a sensitive extension (.pem): %s", key_file)
+    with open(key_file, "w") as f:
         f.write("-----BEGIN PRIVATE KEY-----\nFAKE_KEY\n-----END PRIVATE KEY-----\n")
     time.sleep(1)
 
-    # 7. PROTECTED FILE DELETE
-    logger.info("8. Deleting protected file...")
-    os.remove(protected_file)
+    # 7. SENSITIVE FILE DELETE
+    logger.info("8. Deleting the sensitive file...")
+    os.remove(key_file)
     time.sleep(1)
 
     # Clean up test file

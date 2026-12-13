@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Performance Benchmarking Engine
+FileGuardian – Performance Benchmarking Engine
 Performs repeatable, scientifically measured benchmarks on event ingestion,
 policy evaluation latency, SQLite concurrent write throughput, and resource overhead.
 Calculates percentiles (p50, p95, p99), CPU and memory deltas, and burst tolerance.
@@ -63,7 +63,7 @@ def run_benchmark(num_events: int = 200, burst_concurrency: int = 1) -> Dict[str
             "operation": "MODIFY" if i % 2 == 0 else "CREATE",
             "pid": os.getpid(),
             "process_name": "benchmark_worker",
-            "username": "aadya",
+            "username": "benchmark",
             "uid": 1000,
             "status": "NORMAL",
             "source": "benchmark",
@@ -113,7 +113,6 @@ def run_benchmark(num_events: int = 200, burst_concurrency: int = 1) -> Dict[str
             "total_events": num_events,
             "success_count": success_count,
             "fail_count": fail_count,
-            "dropped_count": 0,
             "elapsed_seconds": round(total_elapsed, 4),
             "events_per_second": throughput,
             "latency_ms": {

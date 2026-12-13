@@ -1,5 +1,5 @@
 /**
- * FileGuardian 2.0 – main.js
+ * FileGuardian – main.js
  * Shared JS: clock, monitor status, alert badge, desktop notifications, sidebar state
  */
 

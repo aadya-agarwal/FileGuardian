@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – File Integrity Monitoring (FIM) Engine
+FileGuardian – File Integrity Monitoring (FIM) Engine
 Calculates cryptographic SHA-256 baselines, detects unauthorized content alterations,
 detects missing/deleted baseline files, inspects permission and ownership drift,
 and securely handles large or inaccessible files.

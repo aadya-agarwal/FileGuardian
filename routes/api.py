@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Flask Routes (API + SSE + FIM + Incidents + Exporter)
+FileGuardian – Flask Routes (API + SSE + FIM + Incidents + Exporter)
 """
 import os
 import json

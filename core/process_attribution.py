@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Process Attribution Engine
+FileGuardian – Process Attribution Engine
 Resolves PID → process name, exe path, cmdline, username, UID, PPID, and parent name from the REAL OS.
 
 On Linux:  reads /proc/<pid>/ directly (most reliable, zero root requirements for own processes).

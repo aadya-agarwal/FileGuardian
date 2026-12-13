@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Security Reports & Evidence Exporter
+FileGuardian – Security Reports & Evidence Exporter
 Generates forensic evidence exports in CSV and JSON formats with defense-in-depth
 against CSV formula injection, full timestamps, process attribution, and audit details.
 """

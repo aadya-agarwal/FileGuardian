@@ -80,7 +80,7 @@ _perf_thread = threading.Thread(target=_perf_sampler, daemon=True, name="perf-sa
 # ─── Startup ──────────────────────────────────────────────────────────────────
 def startup():
     logger.info("=" * 60)
-    logger.info("  FileGuardian - File Access Monitoring System")
+    logger.info("  FileGuardian - File Change Monitoring and Integrity Checking")
     logger.info("=" * 60)
 
     # Init DB

@@ -6,10 +6,13 @@ build-backend = "setuptools.build_meta"
 packages = ["core", "database", "routes"]
 py-modules = ["app", "config", "fileguardian_cli"]
 
+[tool.setuptools.dynamic]
+version = { attr = "config.VERSION" }
+
 [project]
 name = "fileguardian"
-version = "2.1.0"
-description = "Real-time file access monitoring, process attribution and file integrity monitoring"
+dynamic = ["version"]
+description = "Real-time file change monitoring, integrity checking and incident grouping"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

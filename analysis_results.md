@@ -1,4 +1,24 @@
 # FileGuardian 2.0 — Advanced Linux File Security Monitoring System
+
+> **This is the original project report for version 2.0, kept for history. It does not describe the current version.**
+> For how FileGuardian works today, including its known limitations, read the [README](README.md).
+>
+> What no longer holds:
+>
+> | In this report | Today |
+> |---|---|
+> | "Production-grade", "enterprise-grade" | A student project, with its limits listed in the README |
+> | Process attribution presented as a main strength | Often unknown: best-effort on Linux, off by default on Windows |
+> | `auditd` read over netlink | The `auditd` log file is read |
+> | `LOW` confidence for processes running in the watched folder | Not used for events: they are `VERIFIED`, `MEDIUM` or `UNVERIFIED` |
+> | Periodic integrity scans | Changes are checked as they happen; full scans are started by hand |
+> | Incident window of 60 seconds | 300 seconds |
+> | `FIM_FILE_DELETED` HIGH, `FIM_METADATA_DRIFT` MEDIUM | CRITICAL and HIGH |
+> | "Immutable" audit trail | An ordinary database table, not yet tamper-evident |
+> | "Zero loss", 0 dropped events | That figure was a constant in the benchmark, not a measurement, and has been removed. Real drops are counted in `/api/performance` |
+> | Table definitions | Changed since; see `database/db.py` |
+> | Linux only, no sign-in | Linux and Windows, with accounts and roles |
+> | Test counts, and demonstration commands such as `fileguardian_cli.py fim-init` | Outdated (that command does not exist); use the README's test and demo sections |
 ## Engineering Upgrade, Verification Report & Demonstration Guide
 
 ---

@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 End-to-End Functional Live Test
+FileGuardian End-to-End Functional Live Test
 Tests real filesystem activity:
 1. CREATE file
 2. Initialize FIM cryptographic baseline
@@ -28,7 +28,7 @@ logging.basicConfig(level=logging.INFO)
 
 def run_e2e():
     print("=" * 60)
-    print("  FileGuardian 2.0 End-to-End Live Functionality Test")
+    print("  FileGuardian End-to-End Live Functionality Test")
     print("=" * 60)
 
     db.init_db()

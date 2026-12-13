@@ -1,5 +1,5 @@
 """
-FileGuardian 2.0 – Page Routes (HTML Views)
+FileGuardian – Page Routes (HTML Views)
 """
 from flask import Blueprint, render_template, request, redirect, url_for
 from database import db

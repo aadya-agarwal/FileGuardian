@@ -16,6 +16,7 @@ Threats addressed:
     (core/auth.py, default-deny); signed-out API calls get 401, pages redirect
     to the login page.
 """
+import platform
 import hmac
 import hashlib
 import logging
@@ -98,7 +99,8 @@ def init_security(app: Flask) -> None:
 
     @app.context_processor
     def _template_context():
-        return {"demo_mode": config.DEMO_MODE, "repo_url": config.REPO_URL,
+        return {"version": config.VERSION, "platform_name": platform.system(),
+                "demo_mode": config.DEMO_MODE, "repo_url": config.REPO_URL,
                 "auth_enabled": config.AUTH_ENABLED and not config.DEMO_MODE,
                 "current_user": auth.current_user()}
 

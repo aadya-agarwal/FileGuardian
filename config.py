@@ -22,6 +22,9 @@ def _env(name: str, default):
     return os.environ.get(f"FILEGUARDIAN_{name}", default)
 
 
+# The only place the version is written: pyproject.toml and the dashboard read it from here.
+VERSION = "2.1.0"
+
 # ─── Paths ────────────────────────────────────────────────────────────────────
 BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR   = os.path.abspath(_env("DATA_DIR", os.path.join(BASE_DIR, "data")))
