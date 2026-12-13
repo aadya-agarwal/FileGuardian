@@ -22,6 +22,12 @@
   --teal:         #14b8a6;
   --indigo:       #6366f1;
 
+  /* Names the page templates use */
+  --bg-card:      rgba(30, 41, 59, 0.8);
+  --bg-main:      #0f172a;
+  --text:         var(--text-primary);
+  --blue:         #2563eb;
+
   --sidebar-w:    240px;
   --topbar-h:     60px;
   --radius:       12px;
@@ -91,7 +97,7 @@ body {
   text-decoration: none;
   border-radius: var(--radius);
   margin: 3px 10px;
-  transition: all 0.2s ease;
+  transition: background 0.2s ease, color 0.2s ease, transform 0.2s ease;
   white-space: nowrap;
   font-size: 0.9rem;
   font-weight: 500;
@@ -141,6 +147,7 @@ body {
 .main-content {
   margin-left: var(--sidebar-w);
   flex: 1;
+  min-width: 0;                 /* let wide tables scroll inside their panel, not widen the page */
   display: flex;
   flex-direction: column;
   min-height: 100vh;
@@ -163,7 +170,8 @@ body {
   transition: background 0.15s;
 }
 .sidebar-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
-.topbar-title { font-size: 1.05rem; font-weight: 600; flex: 1; letter-spacing: 0.3px; }
+.topbar-title { font-size: 1.05rem; font-weight: 600; flex: 1; min-width: 0; letter-spacing: 0.3px;
+                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-indicator {
   font-size: 0.75rem; font-weight: 700; color: var(--green); letter-spacing: 0.6px;
   display: flex; align-items: center; gap: 6px;
@@ -222,14 +230,14 @@ body {
   padding: 16px 22px;
   border-bottom: 1px solid var(--border);
   font-size: 0.92rem; font-weight: 600;
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px;
   background: rgba(15, 23, 42, 0.5);
 }
 .panel-body { padding: 20px; }
-.panel-body.p0 { padding: 0; }
+.panel-body.p0 { padding: 0; overflow-x: auto; }
 
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px; }
-@media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-bottom: 24px; }
+@media (max-width: 960px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
 
 /* ─── Tables ──────────────────────────────────────────────────────────────── */
 .data-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -591,3 +599,95 @@ canvas { width: 100% !important; border-radius: var(--radius); background: rgba(
 .acct-mypass { max-width: 480px; }
 .acct-table { width: 100%; }
 .acct-table td { vertical-align: middle; }
+
+/* ─── Small screens ──────────────────────────────────────────────────────── */
+.btn-group { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sidebar-backdrop { display: none; }
+
+/* Icons only: hide the link text itself, not just its badges */
+@media (min-width: 901px) {
+  .sidebar.collapsed .nav-link { font-size: 0; gap: 0; justify-content: center; padding: 11px 0; }
+  .sidebar.collapsed .nav-icon { font-size: 1.1rem; }
+  .sidebar.collapsed #status-label { display: none; }
+}
+
+/* Tablets and phones: the menu slides in over the page instead of taking width from it.
+   Keep 900px in step with MENU_DRAWER in main.js. */
+@media (max-width: 900px) {
+  .sidebar, .sidebar.collapsed {
+    width: min(280px, 84vw);
+    background: #0f172a;
+    overflow-y: auto;
+    visibility: hidden;                     /* out of the tab order while closed */
+    transform: translateX(-100%);
+    transition: transform 0.22s ease, visibility 0s 0.22s;
+  }
+  .sidebar.open { visibility: visible; transform: none; transition: transform 0.22s ease; }
+  /* A menu collapsed to icons on a desktop still shows its labels here */
+  .sidebar.collapsed .brand-name, .sidebar.collapsed .nav-link > *:not(.nav-icon) { display: revert; }
+  .sidebar.collapsed .sidebar-footer > * { display: block; }
+  .sidebar.collapsed .sidebar-footer > .monitor-status,
+  .sidebar.collapsed .sidebar-footer > .sidebar-user { display: flex; justify-content: space-between; }
+  .sidebar.collapsed .sidebar-footer > .monitor-status { justify-content: flex-start; }
+  .sidebar.open ~ .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(2, 6, 23, 0.65); }
+  .main-content, .sidebar.collapsed ~ .main-content { margin-left: 0; }
+  .nav-link { padding: 13px 16px; font-size: 1rem; }
+  .sidebar-toggle { min-width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 700px) {
+  .topbar { padding: 0 12px 0 6px; gap: 6px; }
+  .topbar-title { font-size: 1rem; }
+  .topbar-time { display: none; }
+  .page-body { padding: 14px; overflow-wrap: anywhere; }
+  .demo-banner { margin: 12px 14px 0; }
+  .panel { margin-bottom: 16px; }
+  .panel-header { padding: 12px 14px; }
+  .panel-body:not(.p0) { padding: 14px; }
+
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .stat-card { padding: 12px; gap: 10px; }
+  .stat-icon { font-size: 1.25rem; }
+  .stat-value { font-size: 1.25rem; }
+  .stat-body { min-width: 0; }
+  .info-grid { grid-template-columns: minmax(0, 1fr); }
+
+
+  /* Comfortable to tap, and 16px text so iPhones do not zoom in on a focused field */
+  .btn-sm, .btn-xs, .btn-clear, .btn-primary, .btn-danger, .signout-btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 6px 14px !important;
+  }
+  input:not([type=checkbox]), select { font-size: 16px !important; min-height: 42px; max-width: 100%; }
+  input[type=checkbox] { width: 18px; height: 18px; }
+  .switch::after { content: ""; position: absolute; inset: -11px; }
+  .input-row { flex-wrap: wrap; }
+  .input-row > input[type=text] { flex: 1 1 100% !important; min-width: 0; }
+  .input-row > input[type=number] { flex: 1 1 80px; min-width: 0; }
+  .acct-form label, .acct-form .acct-row > .btn-primary { flex: 1 1 100%; }
+  .live-counter { flex-wrap: wrap; gap: 6px 18px; }
+  .sse-status { margin-left: 0; }
+
+  /* Tables become cards: one per row, each value under its column name.
+     main.js copies the column names into data-label. */
+  .data-table.cards, .data-table.cards tbody { display: block; width: 100%; }
+  .data-table.cards thead { display: none; }
+  .data-table.cards tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px;
+    padding: 14px; border-bottom: 1px solid var(--border);
+  }
+  .data-table.cards tr:last-child { border-bottom: none; }
+  .data-table.cards td { display: block; padding: 0; border: none; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+  .data-table.cards tr td, .data-table.cards tr:hover td { background: none !important; }
+  .data-table.cards tr.row-suspicious { background: rgba(239, 68, 68, 0.1); }
+  .data-table.cards td[data-label]::before {
+    content: attr(data-label); display: block; margin-bottom: 3px;
+    font: 600 0.7rem 'Inter', system-ui, sans-serif; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-secondary);
+  }
+  .data-table.cards td.truncate, .data-table.cards td.reason-cell, .data-table.cards td.cell-wide,
+  .data-table.cards td.empty, .data-table.cards td.acct-actions { grid-column: 1 / -1; }
+  .data-table.cards td.truncate, .data-table.cards td.reason-cell { max-width: none !important; white-space: normal; }
+  .data-table.cards td.empty { padding: 14px 0; text-align: center; }
+  .data-table.cards td.cell-blank { display: none; }        /* "—" says nothing in a card */
+  .data-table.cards td.acct-actions { display: flex; justify-content: flex-start; }
+  .badge { white-space: normal; }
+}

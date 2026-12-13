@@ -147,3 +147,31 @@ def test_esc_helper_escapes_all_html_metacharacters():
     body = js[js.index("function esc("):]
     for ch, ent in {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}.items():
         assert ch in body and ent in body
+
+
+# ─── Values inside onclick="..." ──────────────────────────────────────────────
+# HTML escaping is not enough there: the browser turns &#39; back into a quote before
+# running the script, so a file named  x');alert(1);//  ran code on the FIM page.
+
+_HANDLER_VALUE = re.compile(r"""\son[a-z]+="[^"]*\{\{\s*([^}]*?)\s*\}\}""")
+_SAFE_IN_HANDLERS = {"ev.id", "rule.rule_id"}                     # a number, and our own rule names
+
+
+def test_no_untrusted_values_inside_event_handlers():
+    used = {(os.path.basename(p), m) for p in glob.glob(os.path.join(ROOT, "templates", "*.html"))
+            for m in _HANDLER_VALUE.findall(open(p, encoding="utf-8").read())}
+    assert used, "the pattern no longer matches anything, so this test proves nothing"
+    assert {u for u in used if u[1] not in _SAFE_IN_HANDLERS} == set()
+
+
+def test_fim_page_keeps_file_names_out_of_scripts(client):
+    db.init_db()
+    path = os.path.join(config.DEFAULT_WATCH_DIR, "x');alert(1);//.txt")
+    db.upsert_fim_baseline({"file_path": path, "sha256": "0" * 64, "file_size": 1, "perm_octal": "644", "owner": "o",
+                            "grp": "g", "is_directory": 0, "updated_at": time.time(), "updated_by": "test"})
+    try:
+        html = client.get("/fim").get_data(as_text=True)
+        assert 'onclick="removeBaseline(this.dataset.path)"' in html
+        assert not re.search(r'onclick="[^"]*alert', html)
+    finally:
+        db.delete_fim_baseline(path)

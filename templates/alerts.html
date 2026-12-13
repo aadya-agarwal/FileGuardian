@@ -4,11 +4,11 @@
 
 {% block content %}
 <div class="panel-header" style="background:var(--bg-panel); border-radius:8px; padding:14px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-  <div style="display:flex; align-items:center; gap:12px;">
+  <div class="btn-group">
     <span style="font-weight:600; font-size:1.1rem;">Security Violations</span>
     <button class="btn-sm" id="btn-notify" style="background:var(--bg-card); color:var(--text); border:1px solid var(--border);" onclick="enableNotifications()">🔔 Enable Desktop Alerts</button>
   </div>
-  <div style="display:flex; gap:10px;">
+  <div class="btn-group">
     <a href="/api/export/alerts.csv" class="btn-sm" style="background:var(--accent);">Export Alerts CSV</a>
     <a href="/api/export/alerts.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export Alerts JSON</a>
   </div>
@@ -46,7 +46,7 @@
   {% for ev in alerts %}
   <div class="alert-card sev-{{ ev.severity.lower() }}" id="alert-card-{{ ev.id }}" style="margin-bottom:16px; padding:18px 20px; background:var(--bg-panel); border-left:5px solid {{ 'var(--red)' if ev.severity=='CRITICAL' else ('#f97316' if ev.severity=='HIGH' else 'var(--yellow)') }}; border-radius:6px;">
     <div class="alert-card-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
-      <div style="display:flex; gap:8px; align-items:center;">
+      <div class="btn-group">
         <span class="badge badge-sev-{{ ev.severity.lower() }}">{{ ev.severity }}</span>
         <span class="badge badge-op-{{ ev.operation.lower() }}">{{ ev.operation }}</span>
         <span class="alert-rule mono" style="font-weight:600; color:var(--accent);">{{ ev.rule_id or 'SECURITY_POLICY' }}</span>
@@ -54,7 +54,7 @@
           {{ ev.ack_status or 'UNACKNOWLEDGED' }}
         </span>
       </div>
-      <div style="display:flex; gap:8px; align-items:center;">
+      <div class="btn-group">
         <span class="alert-ts mono" style="font-size:0.85rem; color:var(--text-muted);">{{ ev.timestamp|datetimeformat }}</span>
         <div class="triage-btns" id="triage-btns-{{ ev.id }}">
           {% if not ev.ack_status or ev.ack_status == 'UNACKNOWLEDGED' %}

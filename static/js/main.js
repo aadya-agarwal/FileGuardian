@@ -135,15 +135,54 @@ fgFeed.subscribe(function (ev) {
 });
 fgFeed.start();
 
-// ─── Sidebar persist state ────────────────────────────────────────────────────
+// ─── Menu: collapses to icons on wide screens, slides over the page on narrow ones ───
 (function() {
   const sidebar = document.getElementById('sidebar');
-  if (!sidebar) return;
-  const stored = localStorage.getItem('fg-sidebar-collapsed');
-  if (stored === '1') sidebar.classList.add('collapsed');
-  sidebar.querySelector && document.querySelector('.sidebar-toggle') &&
-    document.querySelector('.sidebar-toggle').addEventListener('click', function() {
-      const collapsed = sidebar.classList.contains('collapsed');
-      localStorage.setItem('fg-sidebar-collapsed', collapsed ? '0' : '1');
+  const toggle = document.querySelector('.sidebar-toggle');
+  if (!sidebar || !toggle) return;
+  const MENU_DRAWER = window.matchMedia('(max-width: 900px)');   // same width as in style.css
+  const KEY = 'fg-sidebar-collapsed';
+  if (localStorage.getItem(KEY) === '1') sidebar.classList.add('collapsed');
+
+  function setOpen(open) {
+    sidebar.classList.toggle('open', open);
+    showState();
+    if (open) sidebar.querySelector('.nav-link').focus();
+  }
+  function showState() {
+    const expanded = MENU_DRAWER.matches ? sidebar.classList.contains('open') : !sidebar.classList.contains('collapsed');
+    toggle.setAttribute('aria-expanded', String(expanded));
+  }
+  toggle.addEventListener('click', function() {
+    if (MENU_DRAWER.matches) return setOpen(!sidebar.classList.contains('open'));
+    localStorage.setItem(KEY, sidebar.classList.toggle('collapsed') ? '1' : '0');
+    showState();
+  });
+  document.getElementById('sidebar-backdrop').addEventListener('click', () => setOpen(false));
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && sidebar.classList.contains('open')) { setOpen(false); toggle.focus(); }
+  });
+  MENU_DRAWER.addEventListener('change', () => setOpen(false));
+  // Coming back with the browser's Back button must not show the menu still open
+  window.addEventListener('pageshow', () => setOpen(false));
+})();
+
+// ─── Tables as cards on phones (see style.css) ───────────────────────────────
+// Each cell needs its column's name, also in rows that arrive later (live feed, refreshes).
+(function() {
+  function label(table) {
+    const names = Array.from(table.querySelectorAll('thead th'), th => th.textContent.trim());
+    table.querySelectorAll('tbody tr:not([data-labelled])').forEach(function(row) {
+      row.dataset.labelled = '1';
+      Array.from(row.cells).forEach(function(cell, i) {
+        if (cell.colSpan > 1) return;                       // "nothing here yet" messages
+        if (names[i]) cell.dataset.label = names[i];
+        if (/^[—-]?$/.test(cell.textContent.trim())) cell.classList.add('cell-blank');
+      });
     });
+    table.classList.add('cards');
+  }
+  function labelAll() { document.querySelectorAll('.data-table').forEach(label); }
+  labelAll();
+  new MutationObserver(labelAll).observe(document.querySelector('.page-body') || document.body, {childList: true, subtree: true});
 })();

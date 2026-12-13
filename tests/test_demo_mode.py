@@ -271,3 +271,18 @@ def test_live_page_escapes_event_fields(client, demo_on):
     html = client.get("/live").get_data(as_text=True)
     # esc() itself lives in static/js/main.js (loaded on every page); see tests/test_xss.py
     assert "js/main.js" in html and "${esc(fname)}" in html and "attack-grid" in html
+
+
+def test_deleting_the_protected_file_works_even_if_it_is_already_gone(client, demo_on, limiters, sandbox):
+    """The scenario deletes it too: for a third of each loop a visitor's attack did nothing."""
+    os.remove(demo._state["paths"]["payroll"])
+    time.sleep(0.5)
+    monitor.drain(timeout=2)
+    run = client.post("/api/demo/simulate/delete_payroll", headers=AUTH).get_json()
+    deadline = time.time() + 5
+    caught = False
+    while time.time() < deadline and not caught:
+        monitor.drain(timeout=0.5)
+        caught = any(a["file_path"] == run["file_path"] and a["rule_id"] == "PROTECTED_DELETE"
+                     and a["timestamp"] >= run["started_at"] for a in db.get_events(limit=50))
+    assert caught

@@ -31,3 +31,12 @@ def test_every_file_in_the_readme_tree_exists():
 def test_dashboard_shows_the_one_version_number():
     html = flask_app.test_client().get("/").get_data(as_text=True)
     assert f">{config.VERSION}</span>" in html and "2.0" not in html.split("<main")[0]
+
+
+def test_menu_switches_to_a_drawer_at_one_width():
+    """style.css and main.js must agree, or the menu button does nothing between the two widths."""
+    def read(*parts):
+        with open(os.path.join(config.BASE_DIR, "static", *parts), encoding="utf-8") as fh:
+            return fh.read()
+    width = re.search(r"MENU_DRAWER = window.matchMedia\('\(max-width: (\d+)px\)'\)", read("js", "main.js")).group(1)
+    assert re.search(rf"@media \(max-width: {width}px\) \{{\s*\.sidebar, \.sidebar\.collapsed \{{", read("css", "style.css"))

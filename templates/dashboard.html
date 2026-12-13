@@ -5,11 +5,11 @@
 {% block content %}
 <!-- Quick Action & Export Bar -->
 <div style="background:var(--bg-panel); border-radius:8px; padding:12px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-  <div style="display:flex; align-items:center; gap:8px;">
+  <div class="btn-group">
     <span style="font-weight:600;">Monitored Root:</span>
     <code class="mono" style="background:var(--bg-card); padding:4px 8px; border-radius:4px; font-size:0.85rem;">{{ watch_dir }}</code>
   </div>
-  <div style="display:flex; gap:8px;">
+  <div class="btn-group">
     <a href="/fim" class="btn-sm" style="background:var(--green); font-weight:600;">🔐 FIM Verification</a>
     <a href="/incidents" class="btn-sm" style="background:var(--blue); font-weight:600;">🔍 Incidents</a>
     <a href="/api/export/events.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
@@ -94,9 +94,9 @@
       <tbody>
         {% for inc in incidents %}
         <tr>
-          <td class="mono font-bold" style="color:var(--accent);">{{ inc.incident_id }}</td>
+          <td class="mono font-bold cell-wide" style="color:var(--accent);">{{ inc.incident_id }}</td>
           <td><span class="badge badge-sev-{{ inc.severity.lower() }}">{{ inc.severity }}</span></td>
-          <td><strong>{{ inc.title }}</strong></td>
+          <td class="cell-wide"><strong>{{ inc.title }}</strong></td>
           <td class="mono truncate" style="max-width:220px;" title="{{ inc.primary_entity }}">{{ inc.primary_entity }}</td>
           <td><span class="badge badge-blue">{{ inc.event_count }} events</span></td>
           <td><a href="/incident/{{ inc.incident_id }}" class="btn-sm" style="background:var(--accent);">Inspect Incident →</a></td>
@@ -148,7 +148,7 @@
       {% for ev in alerts %}
       <div class="alert-item sev-{{ ev.severity.lower() if ev.severity else 'high' }}" style="margin-bottom:12px; padding:12px; background:var(--bg-main); border-radius:6px; border-left:4px solid {{ 'var(--red)' if ev.severity=='CRITICAL' else ('#f97316' if ev.severity=='HIGH' else 'var(--yellow)') }};">
         <div class="alert-header" style="display:flex; justify-content:space-between; margin-bottom:6px;">
-          <div style="display:flex; gap:6px;">
+          <div class="btn-group">
             <span class="badge badge-sev-{{ ev.severity.lower() if ev.severity else 'high' }}">{{ ev.severity or 'HIGH' }}</span>
             <span class="badge badge-op-{{ ev.operation.lower() if ev.operation else 'unknown' }}">{{ ev.operation }}</span>
             <span class="mono" style="font-size:0.8rem; color:var(--accent);">{{ ev.rule_id }}</span>

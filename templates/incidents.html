@@ -9,7 +9,7 @@
     <span class="badge badge-danger">{{ incidents|length }} Recorded</span>
   </div>
   <div style="display:flex; gap:10px; align-items:center;">
-    <div class="dropdown">
+    <div class="dropdown btn-group">
       <a href="/api/export/incidents.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
       <a href="/api/export/incidents.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
     </div>
@@ -64,11 +64,11 @@
       <tbody>
         {% for inc in incidents %}
         <tr>
-          <td class="mono" style="font-weight:600; color:var(--accent);">{{ inc.incident_id }}</td>
+          <td class="mono cell-wide" style="font-weight:600; color:var(--accent);">{{ inc.incident_id }}</td>
           <td>
             <span class="badge badge-sev-{{ inc.severity.lower() }}">{{ inc.severity }}</span>
           </td>
-          <td>
+          <td class="cell-wide">
             <div style="font-weight:600;">{{ inc.title }}</div>
             <div style="font-size:0.8rem; color:var(--text-muted);">{{ inc.summary }}</div>
           </td>

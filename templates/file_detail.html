@@ -51,13 +51,13 @@
       <tbody>
         {% for ev in events %}
         <tr class="{{ 'row-suspicious' if ev.status=='SUSPICIOUS' else '' }}">
-          <td class="mono">{{ ev.timestamp|int }}</td>
+          <td class="mono">{{ ev.timestamp|datetimeformat }}</td>
           <td><span class="badge badge-op-{{ ev.operation.lower() }}">{{ ev.operation }}</span></td>
           <td class="mono">{{ ev.pid or '—' }}</td>
           <td class="mono">{{ ev.process_name or '—' }}</td>
           <td>{{ ev.username or '—' }}</td>
           <td><span class="badge badge-{{ ev.status.lower() }}">{{ ev.status }}</span></td>
-          <td>{{ ev.reason or '' }}</td>
+          <td class="cell-wide">{{ ev.reason or '' }}</td>
         </tr>
         {% else %}
         <tr><td colspan="7" class="empty">No recorded changes for this file.</td></tr>

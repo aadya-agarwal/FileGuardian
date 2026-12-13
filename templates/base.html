@@ -77,11 +77,12 @@
     <div class="watch-dir" id="watch-dir-label">—</div>
   </div>
 </nav>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
 <!-- Main content -->
 <main class="main-content">
   <header class="topbar">
-    <button class="sidebar-toggle" onclick="document.getElementById('sidebar').classList.toggle('collapsed')" title="Toggle sidebar">☰</button>
+    <button type="button" class="sidebar-toggle" aria-label="Menu" aria-controls="sidebar" title="Menu">☰</button>
     <div class="topbar-title">{% block page_title %}{% endblock %}</div>
     <div class="topbar-actions">
       <span class="live-indicator" id="live-dot">● LIVE</span>

@@ -80,6 +80,8 @@ const cntEl   = document.getElementById('live-count');
 const susCntEl= document.getElementById('live-sus-count');
 const sseEl   = document.getElementById('sse-status');
 const autoScr = document.getElementById('auto-scroll');
+// On a phone the feed starts below the first screen: jumping to the top on every event would hide it
+if (window.matchMedia('(max-width: 900px)').matches) autoScr.checked = false;
 
 function applyFilter(){
   filterStatus = document.getElementById('filter-status').value;
@@ -167,6 +169,7 @@ function setAttackButtons(disabled){
 function showResult(html, kind){
   attackOut.className = 'attack-result show ' + (kind || '');
   attackOut.innerHTML = html;
+  attackOut.scrollIntoView({block: 'nearest', behavior: 'smooth'});   // below the buttons, so off screen on a phone
 }
 
 async function waitForDetection(run, label, clickedAt){

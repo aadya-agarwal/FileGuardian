@@ -90,7 +90,7 @@
           <td class="mono">{{ a.target }}</td>
           <td class="mono truncate" style="max-width:140px;">{{ a.old_value or '—' }}</td>
           <td class="mono truncate" style="max-width:140px; color:var(--green);">{{ a.new_value }}</td>
-          <td style="font-size:0.82rem; color:var(--text-muted);">{{ a.reason or 'Administrative update' }}</td>
+          <td class="cell-wide" style="font-size:0.82rem; color:var(--text-muted);">{{ a.reason or 'Administrative update' }}</td>
         </tr>
         {% else %}
         <tr>
@@ -115,7 +115,7 @@
   <div class="panel">
     <div class="panel-header">⚙ Monitor Engine Control</div>
     <div class="panel-body">
-      <div class="btn-row" style="display:flex; gap:10px; align-items:center;">
+      <div class="btn-row">
         <button class="btn-primary" onclick="startMonitor()">▶ Start Monitor</button>
         <button class="btn-danger"  onclick="stopMonitor()">■ Stop Monitor</button>
         <span id="monitor-ctrl-msg" class="msg ml"></span>

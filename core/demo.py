@@ -224,8 +224,13 @@ def simulate(attack_id: str) -> dict:
     if actions is None:
         raise AttackUnavailable("the demo sandbox is not running")
 
-    started = time.time()
     with _fs_lock:
+        if attack_id == "delete_payroll" and not os.path.exists(_state["paths"]["payroll"]):
+            # The scenario, or another visitor, deleted it moments ago: without putting it
+            # back this attack would do nothing and never be "caught".
+            actions["restore_payroll"]()
+            time.sleep(0.3)                 # let the watcher see it as its own change
+        started = time.time()
         actions[spec["action"]]()
     logger.info("[demo] visitor attack: %s", attack_id)
 

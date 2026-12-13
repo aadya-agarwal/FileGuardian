@@ -3,9 +3,9 @@
 {% block page_title %}🔍 Incident Forensics: {{ incident.incident_id }}{% endblock %}
 
 {% block content %}
-<div style="margin-bottom:20px; display:flex; justify-content:space-between; align-items:center;">
+<div style="margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
   <a href="/incidents" class="btn-sm" style="background:var(--bg-card); color:var(--text); border:1px solid var(--border);">← Back to Incidents</a>
-  <div style="display:flex; gap:8px;">
+  <div class="btn-group">
     <button class="btn-sm" style="background:var(--blue);" onclick="updateStatus('INVESTIGATING')">Mark Investigating</button>
     <button class="btn-sm" style="background:var(--green);" onclick="updateStatus('RESOLVED')">Mark Resolved</button>
     <button class="btn-sm" style="background:var(--red);" onclick="updateStatus('OPEN')">Reopen</button>
@@ -23,7 +23,7 @@
   </div>
   <div class="panel-body">
     <p style="color:var(--text-muted); margin-bottom:16px;">{{ incident.summary }}</p>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; font-size:0.9rem;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap:16px; font-size:0.9rem;">
       <div><strong>Primary Target:</strong> <span class="mono">{{ incident.primary_entity }}</span></div>
       <div><strong>Grouping Hypothesis:</strong> <span class="badge" style="background:var(--bg-card);">{{ incident.grouping_criteria }}</span></div>
       <div><strong>Event Count:</strong> <span>{{ incident.event_count }} correlated events</span></div>
@@ -62,7 +62,7 @@
           <td class="mono" style="white-space:nowrap;">{{ item.formatted_time }}</td>
           <td><span class="badge badge-op-{{ item.operation.lower() }}">{{ item.operation }}</span></td>
           <td class="mono truncate" style="max-width:240px;" title="{{ item.file_path }}">{{ item.file_path }}</td>
-          <td style="font-size:0.82rem; line-height:1.4;">
+          <td class="cell-wide" style="font-size:0.82rem; line-height:1.4;">
             <div><strong>Process:</strong> <span class="mono">{{ item.observed_facts.process_name or 'unattributed' }} (PID: {{ item.observed_facts.pid or 'none' }})</span></div>
             {% if item.observed_facts.exe %}
             <div><strong>Exe:</strong> <span class="mono">{{ item.observed_facts.exe }}</span></div>
@@ -81,7 +81,7 @@
               Src: {{ item.observed_facts.attribution_source }}
             </div>
           </td>
-          <td>
+          <td class="cell-wide">
             <span class="badge badge-sev-{{ item.severity.lower() }}">{{ item.rule_id or 'NORMAL' }}</span>
             <div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">{{ item.reason }}</div>
           </td>
