@@ -170,6 +170,7 @@ _ANALYST_WRITES = [
     ("POST", re.compile(r"^/api/alerts/\d+/ack$")),
     ("PUT",  re.compile(r"^/api/incidents/[^/]+/status$")),
     ("POST", re.compile(r"^/api/fim/scan$")),
+    ("POST", re.compile(r"^/api/log-integrity/verify$")),
 ]
 # Any signed-in user may log out or change their own password.
 _SELF_SERVICE = [

@@ -14,6 +14,7 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import conftest  # noqa: F401  (first: a temporary data folder, never the real database in ./data)
 import config
 from database import db
 from core import monitor, fim, incident_manager, policy_engine, exporter, benchmarking, process_attribution

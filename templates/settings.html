@@ -112,6 +112,51 @@
 </dialog>
 {% endif %}
 
+<!-- Tamper-evident history -->
+<section class="panel" id="log-integrity" aria-labelledby="seal-title" style="margin-top:20px;">
+  <div class="panel-header" id="seal-title">🔗 Tamper-evident history</div>
+  <div class="panel-body">
+    <p class="acct-help">Events, the audit trail, alert triage and the approved file baseline are sealed as they are written. If somebody edits, deletes or adds records directly in the database, this check finds it. It runs at start-up and every hour, and raises an alert.</p>
+    <div id="seal-result" role="status" aria-live="polite">Loading…</div>
+    {% if current_user and current_user.role in ('analyst', 'admin') and not demo_mode %}
+    <form id="seal-form" class="acct-form" autocomplete="off">
+      <div class="acct-row" style="margin-top:14px;">
+        <label class="lock-folder">Verification key (optional) <input id="seal-key" type="password" autocomplete="off" spellcheck="false" placeholder="FGV1-…" /></label>
+        <button type="submit" class="btn-primary" id="seal-check">Check now</button>
+        {% if is_admin %}<button type="button" class="btn-sm" id="seal-new">Create a verification key…</button>{% endif %}
+      </div>
+    </form>
+    <p class="msg" id="seal-msg" role="alert"></p>
+    {% endif %}
+  </div>
+</section>
+
+{% if is_admin %}
+<dialog id="seal-dialog" class="fg-dialog" aria-labelledby="seal-dialog-title">
+  <form class="acct-form" method="dialog">
+    <h3 id="seal-dialog-title">Your verification key</h3>
+    <p class="mono" id="seal-new-key"></p>
+    <p class="acct-help">Keep it <strong>off this computer</strong>, for example in a password manager on your phone. It is shown only once and is not saved here. It proves that records written from now on are genuine, even against somebody who takes over this computer later. Do not share it: whoever has it could also forge records.</p>
+    <div class="btn-group">
+      <button type="button" class="btn-sm" id="seal-copy">Copy</button>
+      <button type="submit" class="btn-primary">I have saved it</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="review-dialog" class="fg-dialog" aria-labelledby="review-title">
+  <form id="review-form" class="acct-form" method="dialog">
+    <h3 id="review-title">Mark these problems as reviewed?</h3>
+    <p class="acct-help">Only when you know what happened. They stay listed, but no longer raise alerts. Your name and note become part of the history.</p>
+    <label>What did you find out? <input id="review-note" required maxlength="500" /></label>
+    <p class="msg" id="review-msg" role="alert"></p>
+    <div class="btn-group">
+      <button type="submit" class="btn-primary">Mark as reviewed</button>
+      <button type="button" class="btn-sm" id="review-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
 <!-- Policy Audit Trail Table -->
 <div class="panel" style="margin-top:20px;">
   <div class="panel-header">📜 Policy Configuration Change Audit Trail</div>
@@ -395,6 +440,82 @@ if (LOCK_ADMIN) {
     if (field) { field.value = ''; field.focus(); }
   });
 }
+// ─── Tamper-evident history ──────────────────────────────────────────────────
+let sealResult = null;
+const fgCount = n => new Intl.NumberFormat().format(n);
+function showSeals(d){
+  sealResult = d;
+  const el = document.getElementById('seal-result');
+  if (!d.checked_at) { el.textContent = 'Not checked yet.'; return; }
+  const badge = d.ok ? '<span class="badge badge-success">NOTHING WRONG FOUND</span>' : '<span class="badge badge-danger">PROBLEMS FOUND</span>';
+  const keyText = d.with_key ? fgCount(d.signatures_checked) + ' signatures checked with your key'
+    : d.keys.length ? 'signatures not checked: enter your verification key for that' : 'no verification key created yet';
+  const problems = d.problems.map(p => `<li>${esc((p.reviewed ? 'Reviewed: ' : '') + p.text)}</li>`).join('');
+  const hidden = d.problem_count - d.problems.length;
+  const notes = d.notices.map(n => `<li>${fgTime(n.at)}: ${esc(n.text)}</li>`).join('');
+  const review = LOCK_ADMIN && d.unreviewed ? '<button type="button" class="btn-sm" id="seal-review">Mark as reviewed…</button>' : '';
+  el.innerHTML = `<p>${badge} ${fgTime(d.checked_at)}: ${esc(fgCount(d.records_checked))} records, ${esc(keyText)}.</p>
+    <p class="lock-note">Sealed since ${fgTime(d.started_at)}</p>
+    <ul class="seal-problems">${problems}</ul>${hidden > 0 ? `<p class="lock-note">and ${esc(hidden)} more</p>` : ''}
+    <ul class="seal-notes">${notes}</ul>${review}`;
+}
+async function sealCall(method, path, body){
+  const r = await fetch('/api/log-integrity' + path, {method, headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify(body)});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('Request failed (' + r.status + ')'));
+  return data;
+}
+function loadSeals(){ return sealCall('GET', '').then(showSeals).catch(e => { document.getElementById('seal-result').textContent = e.message; }); }
+loadSeals();
+if (document.getElementById('seal-form')) {
+  const message = document.getElementById('seal-msg'), button = document.getElementById('seal-check');
+  const say = (text, ok) => { message.textContent = text; message.style.color = ok ? 'var(--green)' : 'var(--red)'; };
+  document.getElementById('seal-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const field = document.getElementById('seal-key');
+    button.disabled = true; button.textContent = 'Checking…'; say('', true);
+    try { showSeals(await sealCall('POST', '/verify', {key: field.value})); field.value = ''; }
+    catch (err) { say(err.message, false); }
+    button.disabled = false; button.textContent = 'Check now';
+    refreshAlertBadge();
+  });
+  if (LOCK_ADMIN) {
+    const keyDialog = document.getElementById('seal-dialog'), reviewDialog = document.getElementById('review-dialog');
+    document.getElementById('seal-new').addEventListener('click', async () => {
+      if (sealResult && sealResult.keys && sealResult.keys.length &&
+          !confirm('You already have a verification key. Records from now on will need the new one; keep the old one for the records before. Continue?')) return;
+      try {
+        document.getElementById('seal-new-key').textContent = (await sealCall('POST', '/key')).key;
+        keyDialog.showModal();
+      } catch (err) { say(err.message, false); }
+    });
+    document.getElementById('seal-copy').addEventListener('click', async e => {
+      try { await navigator.clipboard.writeText(document.getElementById('seal-new-key').textContent); e.target.textContent = 'Copied'; }
+      catch (err) { e.target.textContent = 'Select it and copy by hand'; }
+    });
+    keyDialog.addEventListener('cancel', e => e.preventDefault());       // Escape would lose the key for good
+    keyDialog.addEventListener('close', () => {
+      document.getElementById('seal-new-key').textContent = ''; document.getElementById('seal-copy').textContent = 'Copy';
+      sealCall('POST', '/verify', {}).then(showSeals).catch(() => {});
+    });
+    document.getElementById('seal-result').addEventListener('click', e => {
+      if (e.target.id !== 'seal-review') return;
+      document.getElementById('review-form').reset(); document.getElementById('review-msg').textContent = '';
+      reviewDialog.showModal();
+    });
+    document.getElementById('review-cancel').addEventListener('click', () => reviewDialog.close());
+    document.getElementById('review-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await sealCall('POST', '/review', {checked_at: sealResult.checked_at, note: document.getElementById('review-note').value});
+        reviewDialog.close(); loadSeals();
+      } catch (err) {
+        const el = document.getElementById('review-msg'); el.textContent = err.message; el.style.color = 'var(--red)'; loadSeals();
+      }
+    });
+  }
+}
+
 {% if auth_enabled and current_user %}
 // ─── Accounts ────────────────────────────────────────────────────────────────
 const ME = {{ current_user.username|tojson }};

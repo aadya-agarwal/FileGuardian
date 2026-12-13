@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from typing import Optional, Any
 
 import config
+from database import seal
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,25 @@ def get_write_db():
         finally:
             if conn:
                 conn.close()
+
+
+@contextmanager
+def _sealed_write():
+    """
+    One transaction for a record and its entry in the tamper-evident log (database/seal.py):
+    either both are stored or neither. Yields (connection, sealer).
+    """
+    with get_write_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")        # also keeps out other processes, such as the terminal monitor
+        try:
+            sealer = seal.Sealer(conn, _db_path())
+            yield conn, sealer
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:            # some errors have already rolled it back
+                conn.execute("ROLLBACK")
+            raise
+        sealer.finish()
 
 
 def _apply_migrations(conn: sqlite3.Connection):
@@ -352,6 +372,13 @@ def init_db():
                     WHERE rule_id='REPEATED_ACCESS'
                 """)
 
+                conn.execute(seal.SCHEMA)
+                sealed = conn.execute("SELECT 1 FROM seal_log LIMIT 1").fetchone()
+            if not sealed:
+                with _sealed_write() as (conn, sealer):
+                    if not conn.execute("SELECT 1 FROM seal_log LIMIT 1").fetchone():
+                        sealer.start()
+
             logger.info("Database initialized and verified at %s", _db_path())
             return
         except sqlite3.OperationalError as exc:
@@ -426,16 +453,17 @@ def insert_event(ev: dict) -> int:
          :sha256, :prev_sha256)"""
     norm_ev = _normalize_event_dict(ev)
     try:
-        with get_write_db() as conn:
-            cur = conn.execute(sql, norm_ev)
-            return cur.lastrowid
+        with _sealed_write() as (conn, sealer):
+            row_id = conn.execute(sql, norm_ev).lastrowid
+            sealer.record("event", row_id)
+        return row_id
     except Exception as exc:
         logger.error("DB insert_event failed: %s", exc)
         return -1
 
 
 def insert_events_batch(events_list: list) -> bool:
-    """Insert multiple events in a single fast autocommit batch."""
+    """Insert multiple events in a single transaction."""
     sql = """INSERT INTO events
         (timestamp, file_path, operation, pid, process_name, cmdline,
          username, uid, owner, grp, permissions, perm_octal,
@@ -454,8 +482,9 @@ def insert_events_batch(events_list: list) -> bool:
          :sha256, :prev_sha256)"""
     norm_list = [_normalize_event_dict(e) for e in events_list]
     try:
-        with get_write_db() as conn:
-            conn.executemany(sql, norm_list)
+        with _sealed_write() as (conn, sealer):
+            for norm_ev in norm_list:
+                sealer.record("event", conn.execute(sql, norm_ev).lastrowid)
         return True
     except Exception as exc:
         logger.error("DB insert_events_batch failed: %s", exc)
@@ -636,7 +665,7 @@ def get_recent_perf(limit: int = 30) -> list:
 
 def acknowledge_event(event_id: int, ack_by: str, status: str = "ACKNOWLEDGED", notes: str = "") -> bool:
     try:
-        with get_write_db() as conn:
+        with _sealed_write() as (conn, sealer):
             row = conn.execute("SELECT ack_status FROM events WHERE id=?", (event_id,)).fetchone()
             old_status = row["ack_status"] if row else "UNACKNOWLEDGED"
             now = time.time()
@@ -647,10 +676,11 @@ def acknowledge_event(event_id: int, ack_by: str, status: str = "ACKNOWLEDGED", 
                 WHERE id=?
             """, (status, ack_by, now, notes, event_id))
 
-            conn.execute("""
+            cur = conn.execute("""
                 INSERT INTO alert_acknowledgements (event_id, timestamp, user, old_status, new_status, notes)
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (event_id, now, ack_by, old_status, status, notes))
+            sealer.record("triage", cur.lastrowid)
         return True
     except Exception as exc:
         logger.error("acknowledge_event failed: %s", exc)
@@ -701,8 +731,9 @@ def upsert_fim_baseline(entry: dict) -> bool:
         "updated_by": entry.get("updated_by", "admin"),
     }
     try:
-        with get_write_db() as conn:
+        with _sealed_write() as (conn, sealer):
             conn.execute(sql, params)
+            sealer.baseline(params["file_path"])
         return True
     except Exception as exc:
         logger.error("upsert_fim_baseline failed: %s", exc)
@@ -737,8 +768,9 @@ def get_fim_paths_at_or_under(path: str) -> list:
 
 def delete_fim_baseline(file_path: str) -> bool:
     try:
-        with get_write_db() as conn:
-            conn.execute("DELETE FROM fim_baseline WHERE file_path=?", (file_path,))
+        with _sealed_write() as (conn, sealer):
+            if conn.execute("DELETE FROM fim_baseline WHERE file_path=?", (file_path,)).rowcount:
+                sealer.baseline(file_path)
         return True
     except Exception as exc:
         logger.error("delete_fim_baseline failed: %s", exc)
@@ -906,7 +938,7 @@ def get_policy_config() -> dict:
 def set_policy_config(key: str, value: Any, user: str = "admin", reason: str = "") -> bool:
     try:
         val_str = json.dumps(value) if isinstance(value, (list, dict)) else str(value)
-        with get_write_db() as conn:
+        with _sealed_write() as (conn, sealer):
             old_row = conn.execute("SELECT value FROM policy_config WHERE key=?", (key,)).fetchone()
             old_val = old_row["value"] if old_row else ""
 
@@ -919,10 +951,11 @@ def set_policy_config(key: str, value: Any, user: str = "admin", reason: str = "
                 # The same number is shown on the rule itself: keep both equal
                 conn.execute("UPDATE policy_rules SET threshold=? WHERE rule_id='REPEATED_ACCESS'", (int(value),))
 
-            conn.execute("""
+            cur = conn.execute("""
                 INSERT INTO policy_audit_trail (timestamp, action, user, target, old_value, new_value, reason)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (time.time(), "CONFIG_UPDATE", user, key, old_val, val_str, reason))
+            sealer.record("audit", cur.lastrowid)
         return True
     except Exception as exc:
         logger.error("set_policy_config failed: %s", exc)
@@ -931,12 +964,13 @@ def set_policy_config(key: str, value: Any, user: str = "admin", reason: str = "
 
 def add_policy_audit_log(action: str, target: str, old_val: str, new_val: str, user: str = "admin", reason: str = "") -> int:
     try:
-        with get_write_db() as conn:
+        with _sealed_write() as (conn, sealer):
             cur = conn.execute("""
                 INSERT INTO policy_audit_trail (timestamp, action, user, target, old_value, new_value, reason)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (time.time(), action, user, target, str(old_val), str(new_val), reason))
-            return cur.lastrowid
+            sealer.record("audit", cur.lastrowid)
+        return cur.lastrowid
     except Exception as exc:
         logger.error("add_policy_audit_log failed: %s", exc)
         return -1
@@ -950,6 +984,31 @@ def get_policy_audit_logs(limit: int = 50) -> list:
     except Exception as exc:
         logger.error("get_policy_audit_logs failed: %s", exc)
         return []
+
+
+# ─── Tamper-evident log ───────────────────────────────────────────────────────
+
+def check_seals(verification_key: bytes = None) -> dict:
+    """Compare every sealed record with the log, see seal.verify()."""
+    key_state = seal.KeyFile(_db_path()).read()           # before the snapshot, so it cannot be newer
+    with get_read_db() as conn:
+        conn.execute("BEGIN")                             # one consistent view while events keep arriving
+        try:
+            return seal.verify(conn, key_state, verification_key)
+        finally:
+            conn.execute("ROLLBACK")
+
+
+def create_verification_key() -> str:
+    """Start a new line of signing keys. The returned key is shown once and stored nowhere."""
+    with _sealed_write() as (_, sealer):
+        key = sealer.new_key()
+    return key
+
+
+def review_seal_problems(user: str, note: str, problem_ids: list) -> None:
+    with _sealed_write() as (_, sealer):
+        sealer.review(user, note, problem_ids)
 
 
 # ─── Folder locks ─────────────────────────────────────────────────────────────
@@ -999,7 +1058,7 @@ def prune_old_data(keep_events: int = 2000, keep_perf: int = 2000) -> int:
     incident links, acknowledgements and now-empty incidents that pointed at them.
     Used by the long-running demo so the database stays small. Returns rows deleted.
     """
-    with get_write_db() as conn:
+    with _sealed_write() as (conn, sealer):
         row = conn.execute(
             "SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?", (keep_events,)
         ).fetchone()
@@ -1007,8 +1066,10 @@ def prune_old_data(keep_events: int = 2000, keep_perf: int = 2000) -> int:
         if row:
             cutoff = row[0]
             conn.execute("DELETE FROM incident_events WHERE event_id <= ?", (cutoff,))
+            triage = [r[0] for r in conn.execute("SELECT id FROM alert_acknowledgements WHERE event_id <= ?", (cutoff,))]
             conn.execute("DELETE FROM alert_acknowledgements WHERE event_id <= ?", (cutoff,))
             deleted = conn.execute("DELETE FROM events WHERE id <= ?", (cutoff,)).rowcount
+            sealer.cleanup(cutoff, triage)
             conn.execute("""
                 DELETE FROM incidents WHERE incident_id NOT IN
                     (SELECT DISTINCT incident_id FROM incident_events)

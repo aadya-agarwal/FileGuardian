@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
 from database import db
-from core import folder_lock, monitor
+from core import folder_lock, log_integrity, monitor
 from core.policy_engine import refresh_rules_from_db
 from core.timefmt import iso_utc
 
@@ -35,6 +35,7 @@ from routes.api   import api_bp
 from routes.pages import pages_bp
 from routes.auth  import auth_bp
 from routes.locks import locks_bp
+from routes.log_integrity import log_integrity_bp
 
 app = Flask(__name__,
             template_folder="templates",
@@ -57,6 +58,7 @@ app.register_blueprint(api_bp)
 app.register_blueprint(pages_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(locks_bp)
+app.register_blueprint(log_integrity_bp)
 
 
 # ─── Performance sampler ──────────────────────────────────────────────────────
@@ -89,6 +91,9 @@ def startup():
     # Init DB
     db.init_db()
     refresh_rules_from_db()
+
+    # Was the history changed while FileGuardian was not running?
+    log_integrity.start()
 
     # Create demo dir
     os.makedirs(config.DEMO_DIR, exist_ok=True)
@@ -132,6 +137,7 @@ def _announce_setup():
 def shutdown():
     _perf_stop.set()
     folder_lock.stop()
+    log_integrity.stop()
     if config.DEMO_MODE:
         from core import demo
         demo.stop()

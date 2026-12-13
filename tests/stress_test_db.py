@@ -12,6 +12,7 @@ import logging
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import conftest  # noqa: F401  (first: a temporary data folder, never the real database in ./data)
 from database import db
 
 logging.basicConfig(level=logging.INFO, format="[STRESS] %(message)s")

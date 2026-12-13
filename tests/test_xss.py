@@ -105,6 +105,9 @@ _REVIEWED_SAFE = {
         "name", "e.target.value", "body.username", "body.role",
         # Folder lock table: fgTime() and lockState() escape what they return; the rest are fixed strings
         "fgTime(r.locked_at)", "fgTime(r.unlock_at)", "fgTime(r.last_hit_at)", "lockState(r)",
+        # Tamper-evident history: each is a fixed string or built from esc()/fgTime() above its use
+        "badge", "problems", "notes", "review", "fgTime(d.checked_at)", "fgTime(d.started_at)", "fgTime(n.at)",
+        "hidden > 0 ? `<p class=\"lock-note\">and ${esc(hidden)} more</p>` : ''",
         "fixed", "remove", "LOCK_ADMIN ? buttons : ''",
         "r.mode === 'dry_run' ? 'selected' : ''", "r.mode === 'on' ? 'selected' : ''",
     },

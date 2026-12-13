@@ -157,7 +157,15 @@ flowchart TB
 * **Resource Monitoring**: Live background sampler measures CPU utilization and RSS memory footprint via `psutil`.
 * **Dropped events are counted**: If a burst overfills the event queue, the number lost is shown in `/api/performance` instead of being hidden.
 
-### 10. 📤 Forensic Evidence & Sanitized Export
+### 10. 🔗 Tamper-Evident History
+* **What is protected**: events, the audit trail, alert triage and the approved file baseline. Each record is sealed in the same transaction that writes it.
+* **Hash chain**: every entry holds a fingerprint of its record and the hash of the entry before it, so editing, deleting or adding records directly in the database is found. Cutting off the end or putting back an older copy is found too.
+* **Forward-secure signatures**: a chain alone can be recalculated by whoever controls the database. Each entry is therefore signed with a key that is used once and then replaced by its own SHA-256 hash. Somebody who takes over the computer gets today's key, which fits none of the earlier entries.
+* **Verification key**: an administrator creates it under **Policy & Settings**. It is shown once, never stored, and checks every signature from then on. Keep it off the computer.
+* **Checked** at start-up, every hour and on demand; problems raise a **CRITICAL** alert. For an answer that does not depend on the server being honest, check a copy on another computer: `python scripts/verify_log.py copy/fileguardian.db --key`
+* **Limits**: it shows tampering, it does not prevent it. Somebody in control of the computer can still forge records from that moment on. Old keys may survive in backups, on SSDs or in file-sync history (OneDrive, Dropbox), so keep the data folder out of those. Rules, accounts and incident summaries are not sealed; changes made to them through FileGuardian are, in the audit trail.
+
+### 11. 📤 Forensic Evidence & Sanitized Export
 * **CWE-1236 Hardened**: Implements CSV Formula Injection protection. Fields beginning with dangerous characters (`=`, `+`, `-`, `@`, `\t`, `\r`) are automatically neutralized with a leading single quote (`'`).
 * **Multi-Format Reports**: Export events, alerts, incident records, and FIM baselines in RFC 4180 CSV or structured JSON. Exported times are UTC (`2026-01-01T00:00:00Z`); the dashboard shows times in your own timezone.
 
@@ -184,6 +192,7 @@ FileGuardian/
 │   ├── process_attribution.py  # Multi-tier process attribution & lineage resolver
 │   ├── policy_engine.py        # Dynamic rule evaluation & configuration engine
 │   ├── folder_lock.py          # Locks a folder when too much changes in it at once
+│   ├── log_integrity.py        # Regular checks of the tamper-evident history, and the alert
 │   ├── readonly.py             # Makes a folder read-only and undoes it exactly
 │   ├── incident_manager.py     # Temporal event correlation & incident assembler
 │   ├── permission_analyzer.py  # POSIX & Windows permission & metadata analyzer
@@ -198,13 +207,15 @@ FileGuardian/
 │
 ├── database/                   # High-concurrency persistence layer
 │   ├── __init__.py             # Database package exports
-│   └── db.py                   # SQLite WAL connection manager, write mutex & schema
+│   ├── db.py                   # SQLite WAL connection manager, write mutex & schema
+│   └── seal.py                 # Hash chain, one-time signing keys and verification
 │
 ├── routes/                     # Flask Web HTTP & API routing
 │   ├── __init__.py             # Routes package exports
 │   ├── api.py                  # REST API endpoints, SSE stream, exports, rules
 │   ├── auth.py                 # Sign-in, setup and account management
 │   ├── locks.py                # Folder lock rules, locking and unlocking
+│   ├── log_integrity.py        # Checking the history, verification key, review
 │   └── pages.py                # HTML view controllers (Dashboard, Live, FIM, Incidents)
 │
 ├── templates/                  # Jinja2 HTML templates (Modern Glassmorphic Dark UI)
@@ -229,6 +240,7 @@ FileGuardian/
 │   ├── check_environment.py    # Pre-flight environment & platform diagnostics
 │   ├── generate_demo_events.py # Safe filesystem event generator for testing
 │   ├── manage_users.py         # Account management from a terminal
+│   ├── verify_log.py           # Checks a database for tampering, also on another computer
 │   └── setup_audit.sh          # Linux auditd rule configuration script
 │
 ├── tests/                      # Comprehensive verification & regression test suite
@@ -256,10 +268,11 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
 | `incident_events` | Many-to-many join between incidents & events | `incident_id`, `event_id`, `added_at` |
 | `policy_rules` | Security policy definitions and thresholds | `id`, `rule_id`, `description`, `enabled`, `threshold`, `created_at` |
 | `policy_config` | Dynamic key-value system settings | `key`, `value`, `description`, `updated_at`, `updated_by` |
-| `policy_audit_trail` | Log of policy, baseline and account changes (not yet tamper-evident) | `id`, `timestamp`, `action`, `user`, `target`, `old_value`, `new_value`, `reason` |
+| `policy_audit_trail` | Log of policy, baseline and account changes (sealed, see `seal_log`) | `id`, `timestamp`, `action`, `user`, `target`, `old_value`, `new_value`, `reason` |
 | `alert_acknowledgements` | Alert triage and operator resolution notes | `id`, `event_id`, `timestamp`, `user`, `old_status`, `new_status`, `notes` |
 | `perf_samples` | System telemetry & resource metrics | `id`, `timestamp`, `cpu_pct`, `mem_mb`, `events_sec`, `db_insert_ms` |
 | `monitored_paths` | Active directory watch roots | `id`, `path`, `active`, `added_at` |
+| `seal_log` | Tamper-evident log: one chained, signed entry per sealed record | `seq`, `kind`, `ref`, `digest`, `key_id`, `prev_hash`, `hash`, `mac` |
 | `folder_locks` | Folder lock rules, and what is needed to undo a lock | `folder`, `mode`, `threshold`, `auto_unlock_minutes`, `locked_at`, `unlock_at`, `restore` |
 | `users` | Dashboard accounts (scrypt password hashes) | `username`, `role`, `created_at`, `last_login_at`, `session_version` |
 
@@ -399,6 +412,14 @@ The backend provides a comprehensive RESTful API under the `/api` prefix:
 | `POST` | `/api/policy/config` | Update policy parameters dynamically |
 | `GET` | `/api/policy/audit` | Retrieve administrative policy modification audit trail |
 
+### Tamper-Evident History
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/log-integrity` | Result of the latest check |
+| `POST` | `/api/log-integrity/verify` | Check now (optional body: `{"key": "FGV1-..."}`) |
+| `POST` | `/api/log-integrity/key` | Create a verification key; the answer is the only time it is shown |
+| `POST` | `/api/log-integrity/review` | Mark the shown problems as reviewed, with a note that becomes part of the history |
+
 ### Folder Lock
 | Method | Endpoint | Description |
 |---|---|---|
@@ -456,6 +477,7 @@ then builds the Docker image and smoke-tests it.
 | `test_auth.py`, `test_xss.py` | Sign-in, roles, sessions, rate limits, and unescaped output in the dashboard |
 | `test_watch_readiness.py`, `test_attrib_events.py`, `test_live_feed.py` | No missed first changes, prompt events, permission changes, live event stream |
 | `test_folder_lock.py` | Folder lock on real folders: every kind of change blocked, exact restore, crash and restart, password, refused folders |
+| `test_log_integrity.py` | Tamper-evident history, attacked directly in the database file: edits, deletions, recalculated hashes, stolen or rewound keys |
 | `test_demo_mode.py`, `test_cli.py` | Read-only demo and sandbox attacks, terminal monitor |
 | `test_v2_regression.py` | Full specification end-to-end verification (script) |
 | `stress_test_db.py` | SQLite WAL concurrency under 500 burst transactions (script) |
@@ -497,7 +519,7 @@ served by waitress instead of the Flask development server.
 * **The user is often unknown.** The user comes from the process that made the change, so when the process cannot be identified the event says `unknown` instead of guessing.
 * **Windows process attribution** is disabled by default: scanning every process's open handles with psutil takes tens of seconds per event (measured ~48 s), so Windows events are reported as `UNVERIFIED`. Accurate attribution needs ETW (planned).
 * **Linux attribution** without auditd is best-effort (`/proc/*/fd` scan after the event), so short-lived processes are often missed. eBPF/fanotify-based attribution is planned.
-* The audit trail and FIM baseline live in the same SQLite database as events; they are not yet tamper-evident.
+* Tampering with the recorded history is detected, not prevented, and only a verification key kept elsewhere detects somebody who recalculates the log (see [Tamper-Evident History](#10--tamper-evident-history)).
 
 ---
 

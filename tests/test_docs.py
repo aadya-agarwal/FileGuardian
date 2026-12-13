@@ -28,6 +28,14 @@ def test_every_file_in_the_readme_tree_exists():
     assert sorted(n for n in named if os.path.basename(n) not in tracked) == []
 
 
+def test_script_style_suites_never_touch_the_real_database():
+    """They run without pytest, so nothing loads conftest.py for them; one filled ./data with test events."""
+    for name in ("test_v2_regression.py", "test_live_e2e.py", "stress_test_db.py"):
+        with open(os.path.join(config.BASE_DIR, "tests", name), encoding="utf-8") as fh:
+            code = fh.read()
+        assert 0 < code.find("\nimport conftest") < min(code.find("\nimport config\n") % 10**9, code.find("\nfrom database") % 10**9), name
+
+
 def test_dashboard_shows_the_one_version_number():
     html = flask_app.test_client().get("/").get_data(as_text=True)
     assert f">{config.VERSION}</span>" in html and "2.0" not in html.split("<main")[0]
