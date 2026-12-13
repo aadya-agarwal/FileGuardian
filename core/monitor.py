@@ -23,6 +23,7 @@ import platform
 import stat
 import threading
 from collections import deque
+from contextlib import contextmanager
 from typing import Optional, Callable
 
 from watchdog.observers import Observer
@@ -57,6 +58,7 @@ _watch_dir:       str                     = ""
 _event_callbacks: list                    = []   # external listeners (SSE, CLI)
 _failed_callbacks: set                    = set()  # listeners whose failure was already reported
 _event_lock       = threading.Lock()
+_change_listeners: list                   = []   # called on the watchdog thread, see add_change_listener
 
 # Raw events: watchdog thread -> bounded queue -> worker thread.
 # If the queue fills up, events are dropped AND counted (never silently lost).
@@ -138,7 +140,41 @@ def _remember_attrs(path: str, sig: Optional[tuple], overwrite: bool = True) -> 
             _attr_seen[path] = sig   # beyond the cap, unknown files fail safe (always reported)
 
 
-def _track_attributes(path: str, op: str) -> Optional[str]:
+# Permission changes FileGuardian makes itself (locking a folder) are not somebody else's doing.
+_OWN_CHANGE_LAG = 2.0            # seconds the OS may take to report them
+_own_changes: list = []          # [folder, start, end or None while running, {path: permissions set}]
+
+
+@contextmanager
+def own_permission_changes(folder: str):
+    """Permission changes made inside this block raise no alert. Yields a dict to fill with
+    {path: permissions} before each change, so a different change at the same time still does."""
+    entry = [os.path.normcase(folder), time.time(), None, {}]
+    with _attr_lock:
+        now = time.time()
+        _own_changes[:] = [e for e in _own_changes if e[2] is None or e[2] > now - 60] + [entry]
+    try:
+        yield entry[3]
+    finally:
+        entry[2] = time.time()
+
+
+def _is_own_change(path: str, prev: Optional[tuple], cur: Optional[tuple], detected_at: float) -> bool:
+    if cur is None or (prev and prev[1:4] != cur[1:4]):
+        return False                 # an owner or a read-only/hidden/system flag changed: not ours
+    with _attr_lock:
+        active = list(_own_changes)
+    key = os.path.normcase(path)
+    for folder, start, end, modes in active:
+        if start <= detected_at <= (end or detected_at) + _OWN_CHANGE_LAG \
+                and (key == folder or key.startswith(folder + os.sep)):
+            # Windows: what we change (the access list) is invisible to stat()
+            if IS_WINDOWS or modes.get(path) == cur[0]:
+                return True
+    return False
+
+
+def _track_attributes(path: str, op: str, detected_at: float = 0.0) -> Optional[str]:
     """Keep the permission baseline current. Returns the operation to record, or None to drop it."""
     if op == "DELETE":
         _remember_attrs(path, None)
@@ -149,7 +185,9 @@ def _track_attributes(path: str, op: str) -> Optional[str]:
     _remember_attrs(path, cur)
     if op != "ATTRIB":
         return op
-    return "CHMOD" if _attr_change_is_real(prev, cur) else None
+    if not _attr_change_is_real(prev, cur) or _is_own_change(path, prev, cur, detected_at):
+        return None
+    return "CHMOD"
 
 
 def _seed_attr_baseline(root: str, recursive: bool) -> None:
@@ -262,6 +300,7 @@ class _FileGuardianHandler(FileSystemEventHandler):
             # Before the filters below: renaming a file to a name FileGuardian ignores
             # (a probe name, our own data folder) must not hide that the original is gone.
             old_path = os.path.abspath(watchdog_ev.src_path)
+            _note_change(old_path, abs_path)
             if old_path != abs_path and not _is_internal_path(old_path):
                 self._enqueue(old_path, _MOVED_AWAY, abs_path)
         if os.path.basename(abs_path).startswith(PROBE_PREFIX):
@@ -269,6 +308,8 @@ class _FileGuardianHandler(FileSystemEventHandler):
             return
         if _is_internal_path(abs_path):
             return
+        if op not in ("RENAME", "ATTRIB"):
+            _note_change(abs_path)
         self._enqueue(abs_path, op)
 
     @staticmethod
@@ -343,7 +384,7 @@ def _handle_raw_event(detected_at: float, abs_path: str, op: str, moved_to: Opti
                 _build_event(detected_at, path, "RENAME" if new_path else "DELETE", new_path), _on_correlated_event)
         if op == _MOVED_AWAY:
             return                       # the new name has its own RENAME event
-    op = _track_attributes(abs_path, op)
+    op = _track_attributes(abs_path, op, detected_at)
     if op:                               # None: a timestamp-only attribute change
         event_correlator.submit(_build_event(detected_at, abs_path, op), _on_correlated_event)
 
@@ -486,8 +527,6 @@ def _enrich_integrity(ev: dict) -> None:
 
 def _on_correlated_event(ev: dict):
     """Called after dedup window: integrity check, policy, save, incidents, broadcast."""
-    global _perf_events_sec, events_processed
-
     if str(ev.get("source", "")).startswith("watchdog") and ev.get("file_path"):
         try:
             _enrich_integrity(ev)
@@ -499,6 +538,25 @@ def _on_correlated_event(ev: dict):
 
     # Detection latency: OS event -> evaluated (includes the dedup window)
     ev["latency_ms"] = round((time.time() - ev.get("timestamp", time.time())) * 1000, 2)
+    _publish(ev)
+
+
+def record_own_action(path: str, operation: str, reason: str, rule_id: str,
+                      severity: str = "LOW", username: str = "unknown") -> dict:
+    """Record something FileGuardian did itself. Above LOW it is an alert and joins an incident."""
+    ev = {
+        "timestamp": time.time(), "file_path": path, "operation": operation, "reason": reason,
+        "rule_id": rule_id, "severity": severity, "status": "NORMAL" if severity == "LOW" else "SUSPICIOUS",
+        "username": username, "source": "fileguardian", "process_name": "unattributed",
+        "attribution_source": "fileguardian", "attribution_confidence": "VERIFIED (FileGuardian's own action)",
+    }
+    _publish(ev)
+    return ev
+
+
+def _publish(ev: dict):
+    """Save an evaluated event, group it into an incident and broadcast it."""
+    global _perf_events_sec, events_processed
 
     row_id = db.insert_event(ev)
     ev["id"] = row_id
@@ -540,6 +598,29 @@ def _on_correlated_event(ev: dict):
         ev.get("status", "NORMAL"), ev.get("operation", "?"), ev.get("file_path", "?"),
         ev.get("pid"), ev.get("username"), ev.get("permissions")
     )
+
+
+def add_change_listener(listener: Callable[..., None]):
+    """
+    listener(*paths) is called for every change to a file (two paths for a rename), straight from
+    the watchdog thread: long before the event is hashed and stored, even when a burst has filled
+    the queue. It must return at once.
+    """
+    if listener not in _change_listeners:
+        _change_listeners.append(listener)
+
+
+def remove_change_listener(listener: Callable[..., None]):
+    if listener in _change_listeners:
+        _change_listeners.remove(listener)
+
+
+def _note_change(*paths: str) -> None:
+    for listener in list(_change_listeners):
+        try:
+            listener(*paths)
+        except Exception:
+            logger.exception("Change listener failed")     # must never stop the watchdog thread
 
 
 def add_event_callback(cb: Callable[[dict], None]):

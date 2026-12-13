@@ -126,29 +126,38 @@ flowchart TB
 * **Dynamic Persistence**: Toggle rules on/off or change thresholds live from the Web UI or REST API without restarting the server.
 * **Administrative Audit Trail**: Every policy change is recorded with the signed-in account, time, and old and new values in `policy_audit_trail`.
 
-### 5. ⏳ Security Incident Timeline & Temporal Correlation
+### 5. 🔒 Folder Lock (optional)
+* **What it does**: makes a folder read-only when too many changes happen in it within 60 seconds, the pattern of ransomware and bulk tampering. Set up per folder under **Policy & Settings**.
+* **Dry run first**: a new folder only raises an alert when it *would* have locked, so you can pick a limit your normal work never reaches (default 50 changes).
+* **Unlocking**: an administrator enters their password again (rate-limited), or the folder unlocks itself after a time you set. A locked folder stays locked when FileGuardian restarts, and its settings cannot be changed to get around the password.
+* **How**: Windows gets one inheritable "deny writes" permission on the folder; Linux loses the write bits. What is needed to undo it is saved before anything is changed, so even a crash half-way can be undone, and every file gets its own permissions back.
+* **Fast**: changes are counted on the OS-event thread, not after the pipeline. In a test on one laptop that overwrote 5,000 files as fast as possible, 110 were lost on Windows and 623 on Ubuntu (WSL2) before the lock stopped it.
+* **Refused for** home folders, whole drives, system folders and FileGuardian's own files.
+* **Limits**: it reacts to changes, never to reading. Programs that already have a file open can finish writing to it, and anyone who may change the folder's permissions (its owner, an administrator, root) can undo the lock; doing so raises an alert. It limits damage and is not a replacement for backups. Docker and network drives may ignore permission changes, which is reported instead of claimed as a lock. The terminal monitor never locks.
+
+### 6. ⏳ Security Incident Timeline & Temporal Correlation
 * **Automatic Correlation**: Clusters related suspicious events within a configurable window (default 300 s) into structured incident tickets (`INC-YYYYMMDD-HHMMSS-mmm-xxxxxxxx`), grouped by the same target file or the same attributed process.
 * **Fact vs. Hypothesis Separation**: Strictly separates concrete filesystem facts (timestamp, path, user, operation) from heuristic correlation hypotheses in the incident timeline.
 * **Incident Lifecycle**: Manage incident status (`OPEN`, `INVESTIGATING`, `RESOLVED`, `FALSE_POSITIVE`).
 
-### 6. 🚨 Alert Triage & Response Workflow
+### 7. 🚨 Alert Triage & Response Workflow
 * **Triage Lifecycle**: Track alerts through `NEW` ➔ `ACKNOWLEDGED` ➔ `INVESTIGATING` ➔ `RESOLVED` / `FALSE_POSITIVE`.
 * **Accountability & Notes**: Operators can assign responses, submit investigation notes, and timestamp resolutions.
 * **Live SSE Broadcast & Notifications**: Dispatches real-time Server-Sent Events to the browser at `/api/stream`, with optional desktop notifications.
 
-### 7. 🛡️ High-Concurrency SQLite WAL Engine
+### 8. 🛡️ High-Concurrency SQLite WAL Engine
 * **SQLite 3 with WAL Mode**: Configured with `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 60000;`, and `PRAGMA synchronous = NORMAL;`.
 * **Re-Entrant Mutex (`_write_lock`)**: Serializes write operations in-memory across threads, with retries if the database is busy.
 * **Concurrent Reads**: WAL mode lets pages read while events are being written.
 * **Migrations**: New columns are added to existing databases on start, keeping old events.
 
-### 8. 📊 In-Engine Benchmarking & Telemetry
+### 9. 📊 In-Engine Benchmarking & Telemetry
 * **Latency percentiles**: The built-in benchmark reports p50, p90, p95, p99, min, max and mean for rule evaluation plus the database write. It runs against a temporary database, so it never adds to your event history.
 * **Throughput Profiling**: Measures events processed per second (EPS) and database insertion latency.
 * **Resource Monitoring**: Live background sampler measures CPU utilization and RSS memory footprint via `psutil`.
 * **Dropped events are counted**: If a burst overfills the event queue, the number lost is shown in `/api/performance` instead of being hidden.
 
-### 9. 📤 Forensic Evidence & Sanitized Export
+### 10. 📤 Forensic Evidence & Sanitized Export
 * **CWE-1236 Hardened**: Implements CSV Formula Injection protection. Fields beginning with dangerous characters (`=`, `+`, `-`, `@`, `\t`, `\r`) are automatically neutralized with a leading single quote (`'`).
 * **Multi-Format Reports**: Export events, alerts, incident records, and FIM baselines in RFC 4180 CSV or structured JSON. Exported times are UTC (`2026-01-01T00:00:00Z`); the dashboard shows times in your own timezone.
 
@@ -174,6 +183,8 @@ FileGuardian/
 │   ├── fim.py                  # Cryptographic FIM (SHA-256 chunking, baseline, drift)
 │   ├── process_attribution.py  # Multi-tier process attribution & lineage resolver
 │   ├── policy_engine.py        # Dynamic rule evaluation & configuration engine
+│   ├── folder_lock.py          # Locks a folder when too much changes in it at once
+│   ├── readonly.py             # Makes a folder read-only and undoes it exactly
 │   ├── incident_manager.py     # Temporal event correlation & incident assembler
 │   ├── permission_analyzer.py  # POSIX & Windows permission & metadata analyzer
 │   ├── benchmarking.py         # Performance benchmark executor (latency percentiles)
@@ -193,6 +204,7 @@ FileGuardian/
 │   ├── __init__.py             # Routes package exports
 │   ├── api.py                  # REST API endpoints, SSE stream, exports, rules
 │   ├── auth.py                 # Sign-in, setup and account management
+│   ├── locks.py                # Folder lock rules, locking and unlocking
 │   └── pages.py                # HTML view controllers (Dashboard, Live, FIM, Incidents)
 │
 ├── templates/                  # Jinja2 HTML templates (Modern Glassmorphic Dark UI)
@@ -248,6 +260,7 @@ FileGuardian uses SQLite with WAL mode (`PRAGMA journal_mode = WAL;`) and serial
 | `alert_acknowledgements` | Alert triage and operator resolution notes | `id`, `event_id`, `timestamp`, `user`, `old_status`, `new_status`, `notes` |
 | `perf_samples` | System telemetry & resource metrics | `id`, `timestamp`, `cpu_pct`, `mem_mb`, `events_sec`, `db_insert_ms` |
 | `monitored_paths` | Active directory watch roots | `id`, `path`, `active`, `added_at` |
+| `folder_locks` | Folder lock rules, and what is needed to undo a lock | `folder`, `mode`, `threshold`, `auto_unlock_minutes`, `locked_at`, `unlock_at`, `restore` |
 | `users` | Dashboard accounts (scrypt password hashes) | `username`, `role`, `created_at`, `last_login_at`, `session_version` |
 
 ---
@@ -386,6 +399,16 @@ The backend provides a comprehensive RESTful API under the `/api` prefix:
 | `POST` | `/api/policy/config` | Update policy parameters dynamically |
 | `GET` | `/api/policy/audit` | Retrieve administrative policy modification audit trail |
 
+### Folder Lock
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/locks` | Folders with a lock rule and their state |
+| `POST` | `/api/locks` | Add a folder (body: `{"folder": "finance", "mode": "dry_run", "threshold": 50, "auto_unlock_minutes": 0}`) |
+| `PUT` | `/api/locks/<id>` | Change mode, limit or automatic unlock (refused while locked) |
+| `DELETE` | `/api/locks/<id>` | Remove the rule (refused while locked) |
+| `POST` | `/api/locks/<id>/lock` | Lock now |
+| `POST` | `/api/locks/<id>/unlock` | Unlock (body: `{"password": "..."}`, the administrator's own) |
+
 ### Forensic Evidence Exports (CWE-1236 Sanitized)
 | Method | Endpoint | Description |
 |---|---|---|
@@ -432,6 +455,7 @@ then builds the Docker image and smoke-tests it.
 | `test_functional_fixes.py`, `test_rename_away.py`, `test_own_files.py` | Protected files: changed, renamed or moved away, databases and logs; path restrictions; rule thresholds |
 | `test_auth.py`, `test_xss.py` | Sign-in, roles, sessions, rate limits, and unescaped output in the dashboard |
 | `test_watch_readiness.py`, `test_attrib_events.py`, `test_live_feed.py` | No missed first changes, prompt events, permission changes, live event stream |
+| `test_folder_lock.py` | Folder lock on real folders: every kind of change blocked, exact restore, crash and restart, password, refused folders |
 | `test_demo_mode.py`, `test_cli.py` | Read-only demo and sandbox attacks, terminal monitor |
 | `test_v2_regression.py` | Full specification end-to-end verification (script) |
 | `stress_test_db.py` | SQLite WAL concurrency under 500 burst transactions (script) |

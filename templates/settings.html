@@ -65,6 +65,53 @@
   </div>
 </div>
 
+<!-- Folder lock -->
+{% set is_admin = current_user and current_user.role == 'admin' and not demo_mode %}
+<section class="panel" id="folder-lock" aria-labelledby="lock-title" style="margin-top:20px;">
+  <div class="panel-header" id="lock-title">🔒 Folder lock</div>
+  <div class="panel-body">
+    <p class="acct-help">Makes a folder read-only when too many changes happen in it within 60 seconds, as ransomware does. Files can still be opened and read. An administrator {% if auth_enabled %}unlocks it with their password{% else %}unlocks it here{% endif %}.
+      Start with a <strong>dry run</strong>: it only raises an alert when it would have locked, so you can pick a limit that your normal work never reaches.</p>
+    <table class="data-table acct-table">
+      <thead><tr><th>Folder</th><th>State</th><th>At the limit</th><th>Limit in 60 s</th><th>Unlock after (min)</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody id="lock-tbody"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+    </table>
+    {% if is_admin %}
+    <form id="lock-add" class="acct-form" autocomplete="off">
+      <h3 class="acct-subtitle">Add a folder</h3>
+      <div class="acct-row">
+        <label class="lock-folder">Folder, inside the monitored one <input id="lock-folder" required placeholder="finance" autocapitalize="none" spellcheck="false" /></label>
+        <label>When the limit is reached
+          <select id="lock-mode"><option value="dry_run">only alert (dry run)</option><option value="on">lock the folder</option></select>
+        </label>
+        <label>Changes in 60 s <input id="lock-threshold" type="number" min="5" max="100000" value="50" required /></label>
+        <label>Unlock after (minutes, 0 = never) <input id="lock-auto" type="number" min="0" max="10080" value="0" required /></label>
+        <button type="submit" class="btn-primary">Add</button>
+      </div>
+    </form>
+    {% endif %}
+    <p class="msg" id="lock-msg" role="status" aria-live="polite"></p>
+  </div>
+</section>
+
+{% if is_admin %}
+<dialog id="unlock-dialog" class="fg-dialog" aria-labelledby="unlock-title">
+  <form id="unlock-form" class="acct-form" method="dialog">
+    <h3 id="unlock-title">Unlock this folder?</h3>
+    <p class="mono" id="unlock-folder"></p>
+    <p class="acct-help">Check first that whatever made the changes has stopped. Everything gets back the permissions it had.</p>
+    {% if auth_enabled %}
+    <label>Your password <input id="unlock-password" type="password" required autocomplete="current-password" /></label>
+    {% endif %}
+    <p class="msg" id="unlock-msg" role="alert"></p>
+    <div class="btn-group">
+      <button type="submit" class="btn-primary" id="unlock-submit">Unlock</button>
+      <button type="button" class="btn-sm" id="unlock-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
 <!-- Policy Audit Trail Table -->
 <div class="panel" style="margin-top:20px;">
   <div class="panel-header">📜 Policy Configuration Change Audit Trail</div>
@@ -249,6 +296,105 @@ function updateMonitorStatus(){
   });
 }
 updateMonitorStatus();
+
+// ─── Folder lock ─────────────────────────────────────────────────────────────
+const LOCK_ADMIN = {{ (current_user and current_user.role == 'admin' and not demo_mode)|tojson }};
+let lockRules = [];
+function lockMsg(text, ok){ const el = document.getElementById('lock-msg'); el.textContent = text; el.style.color = ok ? 'var(--green)' : 'var(--red)'; }
+function lockState(r){
+  if (r.locked) return `<span class="badge badge-danger">LOCKED</span> since ${fgTime(r.locked_at)}<div class="lock-note">${esc(r.lock_reason)}</div>`
+    + (r.missing ? '<div class="lock-note">The folder is no longer at this path. If it was moved, put it back and unlock it.</div>' : '')
+    + (r.unlock_at ? `<div class="lock-note">Unlocks by itself: ${fgTime(r.unlock_at)}</div>` : '');
+  if (!r.watched) return '<span class="badge badge-op-unknown">NOT WATCHED</span><div class="lock-note">Outside the monitored folder, or monitoring is stopped</div>';
+  if (r.mode === 'on') return '<span class="badge badge-success">READY</span>';
+  return '<span class="badge badge-blue">DRY RUN</span><div class="lock-note">' + (r.dry_run_hits
+    ? `Would have locked ${esc(r.dry_run_hits === 1 ? 'once' : r.dry_run_hits + ' times')}, last: ${fgTime(r.last_hit_at)}` : 'Would not have locked so far') + '</div>';
+}
+function lockRow(r){
+  const fixed = !LOCK_ADMIN || r.locked ? 'disabled' : '', name = esc(r.folder);
+  const buttons = r.locked ? '<button type="button" class="btn-primary lock-open">Unlock…</button>'
+    : '<button type="button" class="btn-sm lock-now">Lock now</button>';
+  const remove = LOCK_ADMIN && (!r.locked || r.missing) ? '<button type="button" class="btn-sm lock-remove">Remove</button>' : '';
+  return `<tr data-id="${esc(r.id)}">
+    <td class="mono cell-wide lock-path">${name}</td>
+    <td class="cell-wide">${lockState(r)}</td>
+    <td><select data-field="mode" aria-label="When the limit is reached for ${name}" ${fixed}>
+      <option value="dry_run" ${r.mode === 'dry_run' ? 'selected' : ''}>only alert</option><option value="on" ${r.mode === 'on' ? 'selected' : ''}>lock</option></select></td>
+    <td><input type="number" data-field="threshold" min="5" max="100000" value="${esc(r.threshold)}" aria-label="Limit for ${name}" ${fixed}/></td>
+    <td><input type="number" data-field="auto_unlock_minutes" min="0" max="10080" value="${esc(r.auto_unlock_minutes)}" aria-label="Minutes until ${name} unlocks by itself, 0 for never" ${fixed}/></td>
+    <td class="acct-actions">${LOCK_ADMIN ? buttons : ''}${remove}</td></tr>`;
+}
+async function loadLocks(){
+  const tbody = document.getElementById('lock-tbody');
+  try {
+    const r = await fetch('/api/locks');
+    if (!r.ok) throw new Error('Could not load the folder locks (' + r.status + ').');
+    lockRules = await r.json();
+    tbody.innerHTML = lockRules.map(lockRow).join('') || '<tr><td colspan="6" class="empty">No folders yet.</td></tr>';
+  } catch (e) { tbody.innerHTML = `<tr><td colspan="6" class="empty">${esc(e.message)}</td></tr>`; }
+}
+loadLocks().then(() => {       // the page grew while loading: make the banner's link still end up here
+  if (location.hash === '#folder-lock') document.getElementById('folder-lock').scrollIntoView({behavior: 'instant'});
+});
+fgFeed.subscribe(ev => { if (ev.rule_id === 'FOLDER_LOCK') loadLocks(); });
+if (LOCK_ADMIN) {
+  const tbody = document.getElementById('lock-tbody'), dialog = document.getElementById('unlock-dialog');
+  const ruleOf = el => lockRules.find(r => String(r.id) === el.closest('tr').dataset.id);
+  let unlocking = null;
+
+  document.getElementById('lock-add').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await settingsCall('POST', '/api/locks', {
+      folder: document.getElementById('lock-folder').value, mode: document.getElementById('lock-mode').value,
+      threshold: Number(document.getElementById('lock-threshold').value),
+      auto_unlock_minutes: Number(document.getElementById('lock-auto').value)});
+    lockMsg(res.ok ? 'Folder added.' : 'Not added. ' + res.error, res.ok);
+    if (res.ok) { e.target.reset(); loadLocks(); }
+  });
+  tbody.addEventListener('change', async e => {
+    const rule = ruleOf(e.target), field = e.target.dataset.field;
+    if (!rule || !field) return;
+    const body = {mode: rule.mode, threshold: rule.threshold, auto_unlock_minutes: rule.auto_unlock_minutes};
+    body[field] = field === 'mode' ? e.target.value : Number(e.target.value);
+    const res = await settingsCall('PUT', '/api/locks/' + rule.id, body);
+    lockMsg(res.ok ? 'Saved.' : 'Not saved. ' + res.error, res.ok);
+    loadLocks();
+  });
+  tbody.addEventListener('click', async e => {
+    const button = e.target.closest('button'), rule = button && ruleOf(button);
+    if (!rule) return;
+    if (button.classList.contains('lock-open')) {
+      unlocking = rule;
+      document.getElementById('unlock-form').reset();
+      document.getElementById('unlock-msg').textContent = '';
+      document.getElementById('unlock-folder').textContent = rule.folder;
+      dialog.showModal();
+    } else if (button.classList.contains('lock-now')) {
+      if (!confirm('Make "' + rule.folder + '" read-only now? Programs will not be able to save files in it until you unlock it.')) return;
+      button.disabled = true;
+      const res = await settingsCall('POST', '/api/locks/' + rule.id + '/lock');
+      lockMsg(res.ok ? 'Folder locked.' : 'Not locked. ' + res.error, res.ok);
+      loadLocks(); refreshAlertBadge();
+    } else if (button.classList.contains('lock-remove')) {
+      if (!confirm('Stop guarding "' + rule.folder + '"? The folder itself is not changed.')) return;
+      const res = await settingsCall('DELETE', '/api/locks/' + rule.id);
+      lockMsg(res.ok ? 'Removed from the list.' : 'Not removed. ' + res.error, res.ok);
+      loadLocks();
+    }
+  });
+  document.getElementById('unlock-cancel').addEventListener('click', () => dialog.close());
+  document.getElementById('unlock-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const field = document.getElementById('unlock-password'), submit = document.getElementById('unlock-submit');
+    const message = document.getElementById('unlock-msg');
+    submit.disabled = true; message.textContent = '';
+    const res = await settingsCall('POST', '/api/locks/' + unlocking.id + '/unlock', {password: field ? field.value : ''});
+    submit.disabled = false;
+    if (res.ok) { dialog.close(); lockMsg('Folder unlocked.', true); loadLocks(); refreshAlertBadge(); return; }
+    message.textContent = res.error; message.style.color = 'var(--red)';
+    if (field) { field.value = ''; field.focus(); }
+  });
+}
 {% if auth_enabled and current_user %}
 // ─── Accounts ────────────────────────────────────────────────────────────────
 const ME = {{ current_user.username|tojson }};

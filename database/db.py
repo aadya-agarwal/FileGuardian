@@ -291,6 +291,25 @@ def init_db():
                     )
                 """)
 
+                # Folders that become read-only when too much changes in them (core/folder_lock.py).
+                # restore is what is needed to undo the lock; it is written before the lock is applied.
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS folder_locks (
+                        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                        folder              TEXT    NOT NULL UNIQUE,
+                        mode                TEXT    NOT NULL CHECK (mode IN ('dry_run', 'on')),
+                        threshold           INTEGER NOT NULL,
+                        auto_unlock_minutes INTEGER NOT NULL DEFAULT 0,
+                        locked_at           REAL,
+                        unlock_at           REAL,
+                        lock_reason         TEXT,
+                        restore             TEXT,
+                        dry_run_hits        INTEGER NOT NULL DEFAULT 0,
+                        last_hit_at         REAL,
+                        created_at          REAL    NOT NULL
+                    )
+                """)
+
                 # Seed policy rules including new FIM rules
                 rules = [
                     ("PROTECTED_DELETE",    "Protected file deleted, renamed or moved away",         1, None),
@@ -931,6 +950,47 @@ def get_policy_audit_logs(limit: int = 50) -> list:
     except Exception as exc:
         logger.error("get_policy_audit_logs failed: %s", exc)
         return []
+
+
+# ─── Folder locks ─────────────────────────────────────────────────────────────
+# These raise on failure, unlike most functions here: carrying on without a saved restore
+# record could leave a folder read-only with no way to undo it.
+
+_FOLDER_LOCK_FIELDS = {"mode", "threshold", "auto_unlock_minutes", "locked_at", "unlock_at",
+                       "lock_reason", "restore", "dry_run_hits", "last_hit_at"}
+
+
+def get_folder_locks() -> list:
+    with get_read_db() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM folder_locks ORDER BY folder")]
+
+
+def get_folder_lock(lock_id: int) -> Optional[dict]:
+    with get_read_db() as conn:
+        row = conn.execute("SELECT * FROM folder_locks WHERE id=?", (lock_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def create_folder_lock(folder: str, mode: str, threshold: int, auto_unlock_minutes: int) -> int:
+    with get_write_db() as conn:
+        return conn.execute("""
+            INSERT INTO folder_locks (folder, mode, threshold, auto_unlock_minutes, created_at)
+            VALUES (?, ?, ?, ?, ?)
+        """, (folder, mode, threshold, auto_unlock_minutes, time.time())).lastrowid
+
+
+def update_folder_lock(lock_id: int, **fields) -> None:
+    unknown = set(fields) - _FOLDER_LOCK_FIELDS
+    if unknown or not fields:
+        raise ValueError(f"cannot update folder_locks fields: {sorted(unknown)}")
+    with get_write_db() as conn:
+        conn.execute(f"UPDATE folder_locks SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?",
+                     (*fields.values(), lock_id))
+
+
+def delete_folder_lock(lock_id: int) -> None:
+    with get_write_db() as conn:
+        conn.execute("DELETE FROM folder_locks WHERE id=?", (lock_id,))
 
 
 def prune_old_data(keep_events: int = 2000, keep_perf: int = 2000) -> int:

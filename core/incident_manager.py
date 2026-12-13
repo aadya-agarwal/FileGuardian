@@ -96,6 +96,10 @@ def process_event_for_incidents(ev: dict) -> Optional[str]:
         title = f"Protected Resource Violation: {os.path.basename(path) or path}"
         grouping_criteria = "protected_resource_policy"
         summary = f"Violation of protected path policy ({rule_id}) on {path}."
+    elif rule_id == "FOLDER_LOCK":
+        title = f"Folder Lock: {os.path.basename(path) or path}"
+        grouping_criteria = "folder_lock"
+        summary = f"{ev.get('reason')} ({path})."
     else:
         title = f"Security Policy Alert: {rule_id}"
         grouping_criteria = "security_rule_trigger"

@@ -10,7 +10,7 @@ import logging
 from flask import Blueprint, jsonify, request, Response
 
 from database import db
-from core import monitor, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking
+from core import folder_lock, monitor, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking
 from core.policy_engine import refresh_rules_from_db
 from core import demo as demo_scenario
 from core import auth
@@ -141,6 +141,7 @@ def stats():
         "events_per_minute": eps,
         "fim_baseline_count": fim_entries,
         "open_incidents_count": incidents,
+        "locked_folders": folder_lock.locked_count(),
     })
 
 

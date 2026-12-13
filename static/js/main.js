@@ -88,6 +88,12 @@ function refreshAlertBadge() {
         el.textContent = d.suspicious || 0;
         el.style.display = d.suspicious > 0 ? 'inline' : 'none';
       }
+      const banner = document.getElementById('lock-banner');
+      if (banner && banner.hidden !== !d.locked_folders) banner.hidden = !d.locked_folders;
+      if (banner && d.locked_folders) {
+        document.getElementById('lock-banner-text').textContent =
+          d.locked_folders === 1 ? 'A folder is locked and read-only.' : d.locked_folders + ' folders are locked and read-only.';
+      }
       const incEl = document.getElementById('nav-incident-count');
       if (incEl && d.open_incidents_count !== undefined) {
         incEl.textContent = d.open_incidents_count;
@@ -108,13 +114,17 @@ setInterval(refreshAlertBadge, 10000);
 const fgFeed = (function () {
   const POLL_MS = 3000, RETRY_STREAM_MS = 10000;
   const handlers = [], statusHandlers = [];
-  let lastId = 0, mode = 'connecting', source = null, pollTimer = null;
+  const seen = new Set();
+  let mode = 'connecting', source = null, pollTimer = null;
 
   function setMode(m) { mode = m; statusHandlers.forEach(h => { try { h(m); } catch (e) {} }); }
 
   function deliver(ev) {
-    if (!ev || (ev.id && ev.id <= lastId)) return;   // de-duplicate (stream + catch-up can overlap)
-    if (ev.id) lastId = ev.id;
+    // De-duplicate (stream + catch-up can overlap). Not by "newer than the last id": ids follow
+    // the order of saving, so an alert saved during a burst has a lower id than older changes.
+    if (!ev || (ev.id && seen.has(ev.id))) return;
+    if (ev.id) seen.add(ev.id);
+    if (seen.size > 5000) seen.delete(seen.values().next().value);
     handlers.forEach(h => { try { h(ev); } catch (e) {} });
   }
 
@@ -159,6 +169,7 @@ const fgFeed = (function () {
 
 // Alert badge + desktop notifications for suspicious events, on every page
 fgFeed.subscribe(function (ev) {
+  if (ev.rule_id === 'FOLDER_LOCK') refreshAlertBadge();      // also for an unlock, which is no alert
   if (ev.status !== 'SUSPICIOUS') return;
   refreshAlertBadge();
   if ('Notification' in window && Notification.permission === 'granted') {
@@ -211,7 +222,7 @@ fgFeed.start();
       Array.from(row.cells).forEach(function(cell, i) {
         if (cell.colSpan > 1) return;                       // "nothing here yet" messages
         if (names[i]) cell.dataset.label = names[i];
-        if (/^[—-]?$/.test(cell.textContent.trim())) cell.classList.add('cell-blank');
+        if (/^[—-]?$/.test(cell.textContent.trim()) && !cell.querySelector('input')) cell.classList.add('cell-blank');
       });
     });
     table.classList.add('cards');

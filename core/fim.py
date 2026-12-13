@@ -11,7 +11,7 @@ import logging
 from typing import Optional, Dict, Any
 
 from database import db
-from core import permission_analyzer
+from core import permission_analyzer, readonly
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def collect_file_metadata(path: str) -> Optional[Dict[str, Any]]:
         "file_path": abs_path,
         "sha256": sha256_hash or "",
         "file_size": meta.get("file_size", 0),
-        "perm_octal": meta.get("perm_octal", ""),
+        "perm_octal": readonly.octal_without_lock(abs_path, meta.get("perm_octal", "")),
         "owner": meta.get("owner", ""),
         "grp": meta.get("group", ""),
         "is_directory": 1 if is_dir else 0,
@@ -193,7 +193,7 @@ def check_file_against_baseline(path: str, operation: str = None) -> Optional[Di
     # Detect permission / ownership drift
     meta = permission_analyzer.analyze_file(abs_path)
     if meta:
-        cur_perm = meta.get("perm_octal", "")
+        cur_perm = readonly.octal_without_lock(abs_path, meta.get("perm_octal", ""))
         base_perm = baseline.get("perm_octal", "")
         cur_owner = meta.get("owner", "")
         base_owner = baseline.get("owner", "")

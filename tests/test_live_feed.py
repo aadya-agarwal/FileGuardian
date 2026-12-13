@@ -71,6 +71,13 @@ def test_live_page_uses_shared_feed_instead_of_polling():
     assert main.count("new EventSource(") == 1            # one stream per tab, shared
 
 
+def test_feed_does_not_drop_events_saved_out_of_order():
+    """An alert saved during a burst has a lower id than older changes; the feed used to skip it."""
+    main = open(os.path.join(ROOT, "static", "js", "main.js"), encoding="utf-8").read()
+    deliver = main.split("function deliver(ev)")[1].split("handlers.forEach")[0]
+    assert "seen.has(ev.id)" in deliver and "<=" not in deliver
+
+
 def test_demo_streams_send_heartbeats_quickly(client, monkeypatch):
     """Dead streams are only detected on write, so demo heartbeats must be frequent."""
     monkeypatch.setattr(config, "DEMO_MODE", True)

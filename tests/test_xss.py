@@ -103,6 +103,10 @@ _REVIEWED_SAFE = {
         # Account messages go to textContent / confirm() / prompt(): plain text, never HTML
         # (usernames are also restricted server-side to [A-Za-z0-9_.-])
         "name", "e.target.value", "body.username", "body.role",
+        # Folder lock table: fgTime() and lockState() escape what they return; the rest are fixed strings
+        "fgTime(r.locked_at)", "fgTime(r.unlock_at)", "fgTime(r.last_hit_at)", "lockState(r)",
+        "fixed", "remove", "LOCK_ADMIN ? buttons : ''",
+        "r.mode === 'dry_run' ? 'selected' : ''", "r.mode === 'on' ? 'selected' : ''",
     },
 }
 

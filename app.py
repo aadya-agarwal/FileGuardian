@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
 from database import db
-from core import monitor
+from core import folder_lock, monitor
 from core.policy_engine import refresh_rules_from_db
 from core.timefmt import iso_utc
 
@@ -34,6 +34,7 @@ from markupsafe import Markup
 from routes.api   import api_bp
 from routes.pages import pages_bp
 from routes.auth  import auth_bp
+from routes.locks import locks_bp
 
 app = Flask(__name__,
             template_folder="templates",
@@ -55,6 +56,7 @@ init_security(app)
 app.register_blueprint(api_bp)
 app.register_blueprint(pages_bp)
 app.register_blueprint(auth_bp)
+app.register_blueprint(locks_bp)
 
 
 # ─── Performance sampler ──────────────────────────────────────────────────────
@@ -91,6 +93,9 @@ def startup():
     # Create demo dir
     os.makedirs(config.DEMO_DIR, exist_ok=True)
 
+    # Before monitoring starts, so that the first change already counts
+    folder_lock.start()
+
     # Start file monitoring
     monitor.start_monitoring(config.DEFAULT_WATCH_DIR)
 
@@ -126,6 +131,7 @@ def _announce_setup():
 
 def shutdown():
     _perf_stop.set()
+    folder_lock.stop()
     if config.DEMO_MODE:
         from core import demo
         demo.stop()
