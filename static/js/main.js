@@ -12,10 +12,44 @@ function esc(v){
   return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+// ─── Times ───────────────────────────────────────────────────────────────────
+// The only place that formats times, so every page shows the same one for an event: in the
+// visitor's timezone, with the date unless it is today, and in full on hover.
+const FG_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time';
+function fgTimeText(date) {
+  const time = date.toLocaleTimeString();
+  if (date.toDateString() === new Date().toDateString()) return time;
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric'}) + ', ' + time;
+}
+/** HTML for a moment given in seconds since 1970; safe to place in innerHTML. */
+function fgTime(epoch) {
+  const date = new Date(Number(epoch) * 1000);
+  if (isNaN(date)) return '—';
+  return `<time datetime="${esc(date.toISOString())}" title="${esc(fgTimeTitle(date))}">${esc(fgTimeText(date))}</time>`;
+}
+function fgTimeTitle(date) { return date.toLocaleString() + ' (' + FG_ZONE + ')'; }
+/** Turn the UTC times the server wrote into local ones. */
+function showLocalTimes() {
+  document.querySelectorAll('time[datetime]').forEach(function(el) {
+    const date = new Date(el.dateTime);
+    if (isNaN(date)) return;
+    el.textContent = fgTimeText(date);
+    el.title = fgTimeTitle(date);
+  });
+}
+showLocalTimes();
+
 // ─── Live Clock ──────────────────────────────────────────────────────────────
+let clockDay = new Date().toDateString();
 function updateClock() {
+  const now = new Date();
   const el = document.getElementById('topbar-clock');
-  if (el) el.textContent = new Date().toLocaleTimeString();
+  if (el) { el.textContent = now.toLocaleTimeString(); el.title = 'Times are shown in your timezone: ' + FG_ZONE; }
+  if (now.toDateString() !== clockDay) {          // a page left open overnight: "today" is now yesterday
+    clockDay = now.toDateString();
+    showLocalTimes();
+  }
 }
 updateClock();
 setInterval(updateClock, 1000);

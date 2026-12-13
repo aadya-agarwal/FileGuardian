@@ -5,10 +5,11 @@ Works on both Linux and Windows; Linux path exposes full POSIX metadata.
 """
 import os
 import stat
-import time
 import logging
 import platform
 from typing import Optional
+
+from core.timefmt import iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -108,8 +109,8 @@ def analyze_file(path: str) -> Optional[dict]:
         "mtime":        mtime,
         "atime":        atime,
         "ctime":        ctime,
-        "mtime_iso":    time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime)),
-        "atime_iso":    time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(atime)),
+        "mtime_iso":    iso_utc(mtime),
+        "atime_iso":    iso_utc(atime),
         "raw_mode":     mode,
         "full_perm":    ftype + rwx,   # e.g. "-rw-r--r--"
     }

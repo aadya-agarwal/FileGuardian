@@ -261,7 +261,6 @@ async function acctCall(method, url, body){
 }
 
 {% if current_user.role == 'admin' %}
-function fmtTime(t){ return t ? new Date(t * 1000).toLocaleString() : 'never'; }
 async function loadAccounts(){
   const tbody = document.getElementById('acct-tbody');
   try {
@@ -271,7 +270,7 @@ async function loadAccounts(){
       <td><select class="acct-role-select" aria-label="Role for ${esc(u.username)}" ${u.username === ME ? 'disabled' : ''}>
         ${['viewer','analyst','admin'].map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}
       </select></td>
-      <td>${esc(fmtTime(u.last_login_at))}</td>
+      <td>${u.last_login_at ? fgTime(u.last_login_at) : 'never'}</td>
       <td class="acct-actions">
         <button type="button" class="btn-sm acct-reset">Reset password</button>
         ${u.username === ME ? '' : '<button type="button" class="btn-sm acct-delete">Delete</button>'}

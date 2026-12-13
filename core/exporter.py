@@ -11,6 +11,7 @@ from typing import Any
 
 from database import db
 from core import incident_manager
+from core.timefmt import iso_utc
 
 # Characters that trigger formula execution in spreadsheet software
 _CSV_INJECTION_CHARS = ("=", "+", "-", "@", "\t", "\r")
@@ -40,7 +41,7 @@ def export_events_csv(limit: int = 1000, status: str = None, severity: str = Non
     writer.writerow(headers)
 
     for ev in events:
-        ts_iso = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ev["timestamp"]))
+        ts_iso = iso_utc(ev["timestamp"])
         row = [
             sanitize_csv_cell(ev.get("id")),
             sanitize_csv_cell(ts_iso),
@@ -73,7 +74,7 @@ def export_events_json(limit: int = 1000, status: str = None, severity: str = No
     events = db.get_events(limit=limit, status=status, severity=severity, rule_id=rule_id)
     payload = {
         "export_timestamp": time.time(),
-        "export_date": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "export_date": iso_utc(time.time()),
         "record_count": len(events),
         "events": events
     }
@@ -97,7 +98,7 @@ def export_incidents_json() -> str:
 
     payload = {
         "export_timestamp": time.time(),
-        "export_date": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "export_date": iso_utc(time.time()),
         "total_incidents": len(enriched),
         "incidents": enriched
     }
@@ -116,7 +117,7 @@ def export_incidents_csv() -> str:
     writer.writerow(headers)
 
     for inc in incidents:
-        created_iso = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(inc["created_at"]))
+        created_iso = iso_utc(inc["created_at"])
         row = [
             sanitize_csv_cell(inc.get("incident_id")),
             sanitize_csv_cell(inc.get("title")),
@@ -138,7 +139,7 @@ def export_fim_json() -> str:
     scans = db.get_fim_scans(limit=10)
     payload = {
         "export_timestamp": time.time(),
-        "export_date": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "export_date": iso_utc(time.time()),
         "baseline_count": len(baseline),
         "baseline": baseline,
         "recent_scans": scans
@@ -158,7 +159,7 @@ def export_fim_csv() -> str:
     writer.writerow(headers)
 
     for entry in baseline:
-        updated_iso = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(entry.get("updated_at", time.time())))
+        updated_iso = iso_utc(entry.get("updated_at"))
         row = [
             sanitize_csv_cell(entry.get("file_path")),
             sanitize_csv_cell(entry.get("sha256")),

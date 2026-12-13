@@ -23,7 +23,7 @@
   </div>
   <div class="panel-body">
     <p style="color:var(--text-muted); margin-bottom:16px;">{{ incident.summary }}</p>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap:16px; font-size:0.9rem;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap:16px; font-size:0.9rem; overflow-wrap:anywhere;">
       <div><strong>Primary Target:</strong> <span class="mono">{{ incident.primary_entity }}</span></div>
       <div><strong>Grouping Hypothesis:</strong> <span class="badge" style="background:var(--bg-card);">{{ incident.grouping_criteria }}</span></div>
       <div><strong>Event Count:</strong> <span>{{ incident.event_count }} correlated events</span></div>
@@ -59,7 +59,7 @@
         {% for item in incident.timeline %}
         <tr class="{{ 'row-suspicious' if item.status=='SUSPICIOUS' else '' }}">
           <td class="mono">#{{ item.event_id }}</td>
-          <td class="mono" style="white-space:nowrap;">{{ item.formatted_time }}</td>
+          <td class="mono" style="white-space:nowrap;">{{ item.timestamp|datetimeformat }}</td>
           <td><span class="badge badge-op-{{ item.operation.lower() }}">{{ item.operation }}</span></td>
           <td class="mono truncate" style="max-width:240px;" title="{{ item.file_path }}">{{ item.file_path }}</td>
           <td class="cell-wide" style="font-size:0.82rem; line-height:1.4;">

@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any
 
 import config
 from database import db
+from core.timefmt import iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ def get_incident_timeline(incident_id: str) -> Optional[Dict[str, Any]]:
         timeline.append({
             "event_id": ev["id"],
             "timestamp": ev["timestamp"],
-            "formatted_time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ev["timestamp"])),
+            "formatted_time": iso_utc(ev["timestamp"]),
             "operation": ev["operation"],
             "file_path": ev["file_path"],
             "status": ev["status"],

@@ -15,6 +15,7 @@ import config
 from database import db
 from core import monitor
 from core.policy_engine import refresh_rules_from_db
+from core.timefmt import iso_utc
 
 # ─── Logging setup ────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -29,6 +30,7 @@ logger = logging.getLogger("fileguardian")
 
 # ─── Flask app ────────────────────────────────────────────────────────────────
 from flask import Flask
+from markupsafe import Markup
 from routes.api   import api_bp
 from routes.pages import pages_bp
 from routes.auth  import auth_bp
@@ -41,12 +43,11 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 
 @app.template_filter('datetimeformat')
 def datetimeformat(value):
-    try:
-        if value is None:
-            return "—"
-        return time.strftime("%H:%M:%S", time.localtime(float(value)))
-    except Exception:
-        return str(value)
+    """UTC, for main.js to show in the visitor's timezone. Readable as it is without JavaScript."""
+    iso = iso_utc(value)
+    if iso is None:
+        return "—" if value is None else str(value)
+    return Markup('<time datetime="{}">{} UTC</time>').format(iso, iso[:-1].replace("T", " "))
 
 from core.security import init_security
 init_security(app)

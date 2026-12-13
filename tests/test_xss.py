@@ -90,13 +90,14 @@ _REVIEWED_SAFE = {
     "templates/analytics.html": {"Date.now()"},
     "templates/fim.html": {"res.files_processed", "res.total_files",
                            "res.mismatches", "res.missing_files"},  # set via innerText
-    "templates/live.html": {"ts(ev.timestamp)", "secs", "SEV_CLASS[hit.severity]||''"},
+    "templates/live.html": {"fgTime(ev.timestamp)", "secs", "SEV_CLASS[hit.severity]||''"},
     "templates/settings.html": {
         "c.ok?'badge-success':'badge-danger'",
         "c.ok?'AVAILABLE':(c.optional?'UNAVAILABLE (OPTIONAL)':'NOT INSTALLED')",
         # Accounts table: these ternaries only ever produce fixed literal strings
         "u.username === ME ? ' <span class=\"acct-you\">(you)</span>' : ''",
         "u.username === ME ? 'disabled' : ''",
+        "u.last_login_at ? fgTime(u.last_login_at) : 'never'",    # fgTime() escapes what it returns
         "u.username === ME ? '' : '<button type=\"button\" class=\"btn-sm acct-delete\">Delete</button>'",
         "['viewer','analyst','admin'].map(r => `<option value=\"${r}\" ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')",
         # Account messages go to textContent / confirm() / prompt(): plain text, never HTML

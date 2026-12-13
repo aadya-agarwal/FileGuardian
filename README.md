@@ -150,7 +150,7 @@ flowchart TB
 
 ### 9. 📤 Forensic Evidence & Sanitized Export
 * **CWE-1236 Hardened**: Implements CSV Formula Injection protection. Fields beginning with dangerous characters (`=`, `+`, `-`, `@`, `\t`, `\r`) are automatically neutralized with a leading single quote (`'`).
-* **Multi-Format Reports**: Export events, alerts, incident records, and FIM baselines in RFC 4180 CSV or structured JSON.
+* **Multi-Format Reports**: Export events, alerts, incident records, and FIM baselines in RFC 4180 CSV or structured JSON. Exported times are UTC (`2026-01-01T00:00:00Z`); the dashboard shows times in your own timezone.
 
 ---
 

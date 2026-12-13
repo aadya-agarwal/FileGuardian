@@ -98,8 +98,6 @@ function updateCounters(){
   susCntEl.textContent = susCount;
 }
 
-function ts(epoch){ return new Date(epoch*1000).toLocaleTimeString(); }
-
 // esc() is defined in static/js/main.js: every event field below is untrusted.
 
 function addRow(ev){
@@ -118,7 +116,7 @@ function addRow(ev){
   else                          tr.classList.add('row-new');
 
   tr.innerHTML = `
-    <td class="mono">${ts(ev.timestamp)}</td>
+    <td class="mono">${fgTime(ev.timestamp)}</td>
     <td class="truncate" title="${esc(ev.file_path)}">${esc(fname)}</td>
     <td><span class="badge badge-op-${esc((ev.operation||'').toLowerCase())}">${esc(ev.operation||'?')}</span></td>
     <td class="mono">${esc(ev.pid||'—')}</td>
