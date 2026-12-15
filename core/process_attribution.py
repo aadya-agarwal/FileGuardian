@@ -35,8 +35,8 @@ def _proc_read(pid: int, fname: str) -> Optional[str]:
         return None
 
 
-def _linux_get_process_info(pid: int, source: str = "proc_scan", confidence: str = "LOW (/proc scan)") -> Dict[str, Any]:
-    """Gather process info via /proc first, psutil as fallback."""
+def read_proc(pid: int, source: str, confidence: str) -> Dict[str, Any]:
+    """What /proc knows about a process. Fast: the process may be about to exit."""
     info = {
         "pid": pid,
         "process_name": "unknown",
@@ -96,6 +96,13 @@ def _linux_get_process_info(pid: int, source: str = "proc_scan", confidence: str
                             info["parent_name"] = parent_comm.strip()
                     except (ValueError, OSError):
                         pass
+
+    return info
+
+
+def _linux_get_process_info(pid: int, source: str = "proc_scan", confidence: str = "LOW (/proc scan)") -> Dict[str, Any]:
+    """Gather process info via /proc first, psutil as fallback."""
+    info = read_proc(pid, source, confidence)
 
     # psutil supplement for any missing fields
     try:

@@ -135,6 +135,18 @@ def check_auditd() -> dict:
     }
 
 
+def check_process_attribution() -> dict:
+    """Can the operating system tell which program made a change?"""
+    name = "Who made a change (process)"
+    if platform.system() == "Linux":
+        version = tuple(int(n) for n in platform.release().split("-")[0].split(".")[:2])
+        if os.geteuid() == 0 and version >= (5, 9):
+            return {"name": name, "version": "reported by the kernel (fanotify)", "ok": True, "fix": None}
+        return {"name": name, "version": "best effort: only programs that still have the file open", "ok": False, "optional": True,
+                "fix": "Optional: run FileGuardian as root on Linux 5.9 or newer, and the kernel reports it."}
+    return {"name": name, "version": "best effort: only programs that still have the file open", "ok": True, "fix": None}
+
+
 def check_writable_dirs() -> dict:
     import config
     dirs = [config.DATA_DIR, config.LOG_DIR]
@@ -157,6 +169,7 @@ def run_all_checks() -> list:
         check_package("psutil"),
         check_inotify(),
         check_auditd(),
+        check_process_attribution(),
         check_writable_dirs(),
     ]
     return checks
@@ -172,7 +185,7 @@ def print_report(checks: list):
         print(f"  [{ok_str:^4}] {c['name']:<35} {c['version']}")
         if c.get("fix"):
             print(f"         -> {c['fix']}")
-        if c["ok"] is False:
+        if c["ok"] is False and not c.get("optional"):
             all_ok = False
     print("=" * 60)
     if all_ok:

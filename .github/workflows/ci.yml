@@ -30,6 +30,9 @@ jobs:
         run: ruff check .
       - name: Unit and API tests
         run: pytest --cov=core --cov=database --cov=routes --cov-report=term-missing
+      - name: Kernel process attribution (needs root)
+        if: runner.os == 'Linux'
+        run: sudo "$(which python)" -m pytest tests/test_attribution.py -v -p no:cacheprovider
       - name: Regression suite
         shell: bash
         env:

@@ -52,9 +52,6 @@ HASH_MAX_BYTES      = 256 * 1024 * 1024  # files larger than this are not hashed
 BUSY_FILE_SUFFIXES  = (".log", ".db", ".db-wal", ".db-shm", ".db-journal")
 WATCH_EVENT_LATENCY = 0.1     # seconds watchdog 7 may batch OS events on Windows (its default is 1 s)
 ATTR_BASELINE_MAX   = 50_000  # files whose permissions are remembered at start, to tell chmod from touch
-# psutil open_files() across every process takes tens of seconds on Windows (measured ~48 s),
-# so per-event handle scanning is off by default there. Real Windows attribution needs ETW.
-WINDOWS_HANDLE_SCAN = _env("WINDOWS_HANDLE_SCAN", "0") == "1"
 
 # ─── Policy / Suspicious detection ───────────────────────────────────────────
 REPEATED_ACCESS_THRESHOLD = 10    # events per minute to flag

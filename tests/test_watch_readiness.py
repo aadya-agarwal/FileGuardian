@@ -137,3 +137,21 @@ def test_read_only_folder_falls_back_instead_of_failing(monkeypatch):
     finally:
         monkeypatch.undo()
         monitor.stop_monitoring()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating links needs extra rights on Windows")
+def test_a_watched_folder_that_is_a_link_is_not_a_blind_spot(tmp_path):
+    """inotify watched the link itself, so not one change in the folder was ever reported."""
+    db.init_db()
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    link.symlink_to(real)
+    try:
+        assert monitor.start_monitoring(str(link))
+        (link / "seen.txt").write_text("x")
+        deadline = time.time() + 5
+        while time.time() < deadline and not any(e["file_path"].endswith("real/seen.txt") for e in db.get_events(limit=50)):
+            time.sleep(0.05)
+        assert any(e["file_path"] == os.path.realpath(real / "seen.txt") for e in db.get_events(limit=50))
+    finally:
+        monitor.stop_monitoring()

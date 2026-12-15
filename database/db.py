@@ -891,17 +891,22 @@ def get_incidents(status: str = None, severity: str = None, limit: int = 50) -> 
         return []
 
 
-def find_open_incident_for_process(process_name: str, since: float) -> Optional[str]:
-    """Most recently updated OPEN incident that already contains an event from process_name."""
+def find_open_incident_for_process(pid: int, ppid: Optional[int], since: float) -> Optional[str]:
+    """
+    Most recently updated OPEN incident with an event from the same process, or from one started
+    by the same parent (commands typed into one shell). The program's name is not enough: two
+    people using `rm` have nothing to do with each other.
+    """
     try:
         with get_read_db() as conn:
             row = conn.execute("""
                 SELECT i.incident_id FROM incidents i
                 JOIN incident_events ie ON ie.incident_id = i.incident_id
                 JOIN events e ON e.id = ie.event_id
-                WHERE UPPER(i.status) = 'OPEN' AND i.updated_at >= ? AND e.process_name = ?
+                WHERE UPPER(i.status) = 'OPEN' AND i.updated_at >= ? AND e.timestamp >= ?
+                  AND (e.pid = ? OR (e.ppid = ? AND e.ppid > 1))
                 ORDER BY i.updated_at DESC LIMIT 1
-            """, (since, process_name)).fetchone()
+            """, (since, since, pid, ppid)).fetchone()
             return row[0] if row else None
     except Exception as exc:
         logger.error("find_open_incident_for_process failed: %s", exc)

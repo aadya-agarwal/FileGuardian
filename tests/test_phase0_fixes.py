@@ -94,10 +94,10 @@ def test_access_tracker_memory_is_bounded(monkeypatch):
 
 # ─── Incidents ────────────────────────────────────────────────────────────────
 
-def _suspicious_event(path, process_name, rule="SENSITIVE_EXT"):
+def _suspicious_event(path, process_name, rule="SENSITIVE_EXT", pid=None):
     ev = {
         "timestamp": time.time(), "file_path": path, "operation": "MODIFY",
-        "process_name": process_name, "username": "tester",
+        "process_name": process_name, "pid": pid, "username": "tester",
         "status": "SUSPICIOUS", "severity": "HIGH", "rule_id": rule, "reason": "test",
     }
     ev["id"] = db.insert_event(ev)
@@ -106,8 +106,8 @@ def _suspicious_event(path, process_name, rule="SENSITIVE_EXT"):
 
 def test_incident_groups_by_same_process_across_files():
     proc = f"evil_proc_{time.time_ns()}"
-    a = incident_manager.process_event_for_incidents(_suspicious_event(f"/tmp/a_{proc}.key", proc))
-    b = incident_manager.process_event_for_incidents(_suspicious_event(f"/tmp/b_{proc}.key", proc))
+    a = incident_manager.process_event_for_incidents(_suspicious_event(f"/tmp/a_{proc}.key", proc, pid=987654))
+    b = incident_manager.process_event_for_incidents(_suspicious_event(f"/tmp/b_{proc}.key", proc, pid=987654))
     assert a and a == b
 
 

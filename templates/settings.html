@@ -34,6 +34,13 @@
         <button class="btn-primary" onclick="applyExts()">Save</button>
       </div>
 
+      <label class="field-label mt" for="s-approved" style="margin-top:12px; display:block;">Programs That May Change Protected Files (comma separated)</label>
+      <div class="input-row">
+        <input type="text" id="s-approved" class="form-input" value="{{ config.APPROVED_PROCESSES|join(',') }}" placeholder="none: every change raises an alert" style="flex:1; padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
+        <button class="btn-primary" onclick="applyApproved()">Save</button>
+      </div>
+      <p class="lock-note">A full path such as /usr/bin/vim is safer than a name: any program can be called vim.</p>
+
       <label class="field-label mt" style="margin-top:12px; display:block;">Unauthorized Users Blocklist (comma separated)</label>
       <div class="input-row">
         <input type="text" id="s-users" class="form-input" value="{{ config.UNAUTHORIZED_USERS|join(',') }}" placeholder="e.g. guest, hacker, intruder" style="flex:1; padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
@@ -314,6 +321,9 @@ async function applyProtected(){
 }
 function applyExts(){
   applySetting({protected_extensions: document.getElementById('s-exts').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Extensions updated.');
+}
+function applyApproved(){
+  applySetting({approved_processes: document.getElementById('s-approved').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Approved programs updated.');
 }
 function applyUsers(){
   applySetting({unauthorized_users: document.getElementById('s-users').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Users blocklist updated.');

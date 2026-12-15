@@ -6,8 +6,8 @@ and cryptographic File Integrity Monitoring (FIM).
 
 On Linux with auditd active:
 AuditMonitor tails kernel audit records to capture exact PID, PPID, UID, and process comm/exe.
-Without auditd:
-Fallback uses /proc scanning for open descriptors and OS process tables (best-effort, non-fabricated).
+As root, fanotify reports the process of every change (core/kernel_watch.py).
+Otherwise: whoever has the file open for writing just after the change (best-effort, non-fabricated).
 
 Pipeline (each stage on its own thread, so slow work never blocks inotify delivery):
 
@@ -37,6 +37,7 @@ from watchdog.events import (
 import config
 from core import permission_analyzer, process_attribution, event_correlator, policy_engine, fim, incident_manager
 from core.audit_monitor import AuditMonitor
+from core.kernel_watch import KernelWatch
 from database import db
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ else:
 # ─── Global State ─────────────────────────────────────────────────────────────
 _observer:        Optional[Observer]      = None
 _audit_monitor:   Optional[AuditMonitor]  = None
+_kernel_watch                             = KernelWatch()
 _watch_dir:       str                     = ""
 _event_callbacks: list                    = []   # external listeners (SSE, CLI)
 _failed_callbacks: set                    = set()  # listeners whose failure was already reported
@@ -419,42 +421,60 @@ def _ensure_worker():
     _worker.start()
 
 
+# Windows takes about 35 ms to answer who uses a file. In a burst, recording every change matters more.
+_LOOKUP_BACKLOG = 20
+
+_PROCESS_FIELDS = ("pid", "process_name", "exe", "cmdline", "username", "uid", "ppid", "parent_name",
+                   "attribution_source", "attribution_confidence")
+
+
 def _try_attribute_process(ev: dict):
     """
-    Look up PID / process details for filesystem event.
-    On Linux, checks /proc open file descriptors.
-    Distinguishes verified active process attribution from unverified watchdog events.
+    Best effort, straight away: who has the file open for writing right now? When the kernel
+    reports the process itself, _ask_kernel() replaces this answer later.
     """
-    path = ev["file_path"]
-
-    if IS_LINUX:
-        pid = _linux_find_pid_for_file(path)
-    elif config.WINDOWS_HANDLE_SCAN:
-        pid = _windows_find_pid_for_file(path)
-    else:
-        pid = None   # see config.WINDOWS_HANDLE_SCAN: too slow to run per event
-
+    pid = None
+    if not _kernel_watch.running and os.path.isfile(ev["file_path"]):
+        if IS_LINUX:
+            pid = _linux_find_pid_for_file(ev["file_path"])
+        elif IS_WINDOWS and ev["operation"] in ("CREATE", "MODIFY") and _raw_queue.qsize() < _LOOKUP_BACKLOG:
+            pid = _windows_find_pid_for_file(ev["file_path"])
     if pid:
-        info = process_attribution.get_process_info(pid, source="proc_fd", confidence="MEDIUM (/proc fd match)")
+        source = "proc_fd" if IS_LINUX else "open_handle"
+        info = process_attribution.get_process_info(pid, source=source, confidence="MEDIUM (has the file open for writing)")
     else:
-        info = process_attribution.get_process_info(None, source="watchdog_unattributed", confidence="UNVERIFIED")
+        info = process_attribution.get_process_info(None)
+    ev.update({k: info.get(k) for k in _PROCESS_FIELDS})
 
-    ev.update({
-        "pid":                    info["pid"],
-        "process_name":           info["process_name"],
-        "exe":                    info.get("exe"),
-        "cmdline":                info["cmdline"],
-        "username":               info["username"],
-        "uid":                    info["uid"],
-        "ppid":                   info.get("ppid"),
-        "parent_name":            info.get("parent_name"),
-        "attribution_source":     info.get("attribution_source"),
-        "attribution_confidence": info.get("attribution_confidence"),
-    })
+
+def _ask_kernel(ev: dict) -> None:
+    """The kernel's own record of who made this change (Linux as root, see core/kernel_watch.py)."""
+    if not _kernel_watch.running or ev.get("attribution_source") == "kernel_auditd":
+        return
+    at = ev.get("timestamp", time.time())
+    info = _kernel_watch.find(ev["file_path"], ev.get("operation", ""), at)
+    if info is None and ev.get("moved_to"):
+        # A folder above it was renamed: the kernel reports that folder, not the files inside
+        old, new = ev["file_path"], ev["moved_to"]
+        while info is None and os.path.basename(old) == os.path.basename(new) and len(old) > len(_watch_dir):
+            old, new = os.path.dirname(old), os.path.dirname(new)
+            info = _kernel_watch.find(old, "RENAME", at)
+    if info is None and ev.get("operation") == "DELETE":
+        # `rm -r`: by the time the kernel's message is read, the folder that held the file may be
+        # gone, and its name with it. Whoever removed the folder had to empty it first, so it is
+        # the likely one, but the kernel did not say so for this file.
+        parent = os.path.dirname(ev["file_path"])
+        while info is None and len(parent) > len(_watch_dir):
+            info = _kernel_watch.find(parent, "DELETE", at)
+            parent = os.path.dirname(parent)
+        if info:
+            info["attribution_confidence"] = "HIGH (deleted the folder it was in)"
+    if info:
+        ev.update({k: info.get(k) for k in _PROCESS_FIELDS})
 
 
 def _linux_find_pid_for_file(path: str) -> Optional[int]:
-    """Scan /proc/*/fd to find process with matching path open."""
+    """The process that has the file open for writing. Programs that only read it did not change it."""
     own_pid = os.getpid()
     try:
         for pid_dir in os.listdir("/proc"):
@@ -464,7 +484,7 @@ def _linux_find_pid_for_file(path: str) -> Optional[int]:
             try:
                 for fd in os.listdir(fd_dir):
                     try:
-                        if os.readlink(f"{fd_dir}/{fd}") == path:
+                        if os.readlink(f"{fd_dir}/{fd}") == path and _opened_for_writing(pid_dir, fd):
                             return int(pid_dir)
                     except (OSError, ValueError):
                         continue
@@ -475,23 +495,17 @@ def _linux_find_pid_for_file(path: str) -> Optional[int]:
     return None
 
 
+def _opened_for_writing(pid: str, fd: str) -> bool:
+    with open(f"/proc/{pid}/fdinfo/{fd}") as fh:
+        for line in fh:
+            if line.startswith("flags:"):
+                return int(line.split()[1], 8) & os.O_ACCMODE != os.O_RDONLY
+    return False
+
+
 def _windows_find_pid_for_file(path: str) -> Optional[int]:
-    import psutil
-    own_pid = os.getpid()
-    try:
-        target = os.path.normcase(os.path.abspath(path))
-        for proc in psutil.process_iter(["pid", "open_files"]):
-            try:
-                if proc.info["pid"] == own_pid:
-                    continue
-                for of in proc.info.get("open_files") or []:
-                    if os.path.normcase(os.path.abspath(of.path)) == target:
-                        return proc.info["pid"]
-            except (psutil.AccessDenied, psutil.NoSuchProcess):
-                continue
-    except Exception:
-        pass
-    return None
+    from core import win_writers
+    return win_writers.writer_of(path)
 
 
 # ─── Auditd Callback ──────────────────────────────────────────────────────────
@@ -532,6 +546,9 @@ def _enrich_integrity(ev: dict) -> None:
 
 def _on_correlated_event(ev: dict):
     """Called after dedup window: integrity check, policy, save, incidents, broadcast."""
+    if ev.get("file_path"):
+        _ask_kernel(ev)
+
     if str(ev.get("source", "")).startswith("watchdog") and ev.get("file_path"):
         try:
             _enrich_integrity(ev)
@@ -723,6 +740,10 @@ def start_monitoring(watch_dir: str = None, wait_ready: bool = True, ready_timeo
     """
     global _observer, _audit_monitor, _watch_dir
     new_dir = os.path.abspath(os.path.expanduser(watch_dir or config.DEFAULT_WATCH_DIR))
+    if not IS_WINDOWS and os.path.islink(new_dir):
+        # inotify would watch the link itself, where nothing ever happens, and report no changes at all
+        new_dir = os.path.realpath(new_dir)
+        logger.info("The folder is a link; watching %s", new_dir)
 
     os.makedirs(new_dir, exist_ok=True)
     db.add_monitored_path(new_dir)
@@ -747,6 +768,8 @@ def start_monitoring(watch_dir: str = None, wait_ready: bool = True, ready_timeo
         _observer.start()
         logger.info("FileGuardian watchdog started -> %s", new_dir)
     _watch_dir = new_dir
+    if IS_LINUX and (changed or not _kernel_watch.running):
+        _kernel_watch.start(new_dir)
 
     if IS_LINUX and (not _audit_monitor or not _audit_monitor.running):
         _audit_monitor = AuditMonitor()
@@ -779,6 +802,7 @@ def stop_monitoring():
         drain(timeout=3.0)          # finish what was already captured
         event_correlator.flush_all()
         logger.info("FileGuardian monitoring stopped.")
+    _kernel_watch.stop()
     _observer = None
     _worker_stop.set()
 

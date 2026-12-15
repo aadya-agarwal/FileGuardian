@@ -61,9 +61,9 @@ def process_event_for_incidents(ev: dict) -> Optional[str]:
             matched_inc_id = inc["incident_id"]
             break
 
-    # Criteria 2: the same (attributed) process already caused another open incident
-    if not matched_inc_id and process_name not in _UNATTRIBUTED:
-        matched_inc_id = db.find_open_incident_for_process(process_name, since=now - window)
+    # Criteria 2: the same process, or one with the same parent, already caused another open incident
+    if not matched_inc_id and ev.get("pid") and process_name not in _UNATTRIBUTED:
+        matched_inc_id = db.find_open_incident_for_process(ev["pid"], ev.get("ppid"), since=now - window)
 
     if matched_inc_id:
         # Link to existing incident

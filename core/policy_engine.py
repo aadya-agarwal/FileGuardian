@@ -118,7 +118,9 @@ def rule_protected_modify(ev: dict) -> Optional[Tuple[str, str, str]]:
     if ev.get("operation") not in ("MODIFY", "WRITE", "CREATE", "RENAME") or not _is_protected(path):
         return None
     proc = ev.get("process_name") or "unknown"
-    if proc in config.APPROVED_PROCESSES:
+    # A full path is the safer entry: any program can be given the name "backup"
+    exe = _norm(ev["exe"]) if ev.get("exe") else None
+    if any(_norm(p) == exe if os.path.isabs(p) else p == proc for p in config.APPROVED_PROCESSES):
         return None
     if not config.APPROVED_PROCESSES:
         reason = f"Protected file changed: {path}"
