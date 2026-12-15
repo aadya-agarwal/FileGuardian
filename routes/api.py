@@ -402,8 +402,10 @@ def update_policy_config():
             continue
         if key == "repeated_access_threshold":
             val = _int(val, key, 10, 1, 100_000)
-        elif not (isinstance(val, list) and all(isinstance(v, str) for v in val)):
-            raise BadRequest(f"'{key}' must be a list of strings")
+        elif key == "protected_files":
+            val = _protected_paths(val)
+        else:
+            val = _text_list(val, key)
         db.set_policy_config(key, val, user=user)
     refresh_rules_from_db()
     return jsonify({"ok": True})
@@ -430,9 +432,44 @@ def get_settings():
     })
 
 
+def _text_list(value, name: str) -> list:
+    if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+        raise BadRequest(f"'{name}' must be a list of strings")
+    return [v.strip() for v in value if v.strip()]
+
+
+def _protected_paths(value) -> list:
+    """Full paths, each once. Accepts names inside the monitored folder and Windows' quoted "Copy as path"."""
+    base = monitor.get_watch_dir() or config.DEFAULT_WATCH_DIR
+    paths = {}
+    for text in _text_list(value, "protected_files"):
+        path = os.path.abspath(os.path.join(base, os.path.expanduser(text.strip('"').strip())))
+        if path == os.path.dirname(path):
+            raise BadRequest("a whole drive cannot be protected")
+        paths.setdefault(os.path.normcase(path), path)
+    return list(paths.values())
+
+
+def _protected_notes(paths: list) -> list:
+    """Entries that are accepted but will not do what somebody expects."""
+    notes = []
+    for path in paths:
+        if monitored_path(path) is None:
+            notes.append(f"Outside the monitored folder, so changes are not seen: {path}")
+        elif not os.path.lexists(path):
+            notes.append(f"Does not exist yet: {path}")
+    return notes
+
+
 @api_bp.route("/settings", methods=["POST"])
 def update_settings():
     data = request.get_json(silent=True) or {}
+    # Check everything before changing anything
+    for name in ("protected_extensions", "approved_processes", "unauthorized_users"):
+        if name in data:
+            data[name] = _text_list(data[name], name)
+    if "protected_files" in data:
+        data["protected_files"] = _protected_paths(data["protected_files"])
     if "repeated_access_threshold" in data:
         t = _int(data["repeated_access_threshold"], "repeated_access_threshold", 10, 1, 100_000)
         config.REPEATED_ACCESS_THRESHOLD = t
@@ -453,7 +490,10 @@ def update_settings():
         monitor.stop_monitoring()
         monitor.start_monitoring(data["watch_dir"])
     refresh_rules_from_db()
-    return jsonify({"ok": True})
+    result = {"ok": True}
+    if "protected_files" in data:
+        result.update(protected_files=data["protected_files"], notes=_protected_notes(data["protected_files"]))
+    return jsonify(result)
 
 
 # ─── Monitored Files / Info ───────────────────────────────────────────────────

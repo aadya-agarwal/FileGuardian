@@ -264,8 +264,13 @@ def _departures(path: str, moved_to: Optional[str]) -> list:
     Renaming or moving out a folder produces one OS event for the folder and none (or only
     synthetic ones) for the files inside, so those are looked up here.
     """
+    if moved_to and os.path.normcase(path) == os.path.normcase(moved_to):
+        _remember_attrs(path, None)
+        return []                       # Windows: only upper and lower case changed, it is the same file
     gone = []
     baselined = set(db.get_fim_paths_at_or_under(path))
+    if any(os.path.normcase(p) == os.path.normcase(path) for p in baselined):
+        baselined.add(path)
     if moved_to and (policy_engine.leaves_protection(path, moved_to)
                      or policy_engine.loses_sensitive_extension(path, moved_to)
                      or path in baselined):

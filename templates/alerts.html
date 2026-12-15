@@ -9,7 +9,7 @@
     <button class="btn-sm" id="btn-notify" style="background:var(--bg-card); color:var(--text); border:1px solid var(--border);" onclick="enableNotifications()">🔔 Enable Desktop Alerts</button>
   </div>
   <div class="btn-group">
-    <a href="/api/export/alerts.csv" class="btn-sm" style="background:var(--accent);">Export Alerts CSV</a>
+    <a href="/api/export/alerts.csv" class="btn-sm btn-accent">Export Alerts CSV</a>
     <a href="/api/export/alerts.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export Alerts JSON</a>
   </div>
 </div>
@@ -58,10 +58,10 @@
         <span class="alert-ts mono" style="font-size:0.85rem; color:var(--text-muted);">{{ ev.timestamp|datetimeformat }}</span>
         <div class="triage-btns" id="triage-btns-{{ ev.id }}">
           {% if not ev.ack_status or ev.ack_status == 'UNACKNOWLEDGED' %}
-          <button class="btn-sm" style="background:var(--blue); font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'ACKNOWLEDGED')">Acknowledge</button>
-          <button class="btn-sm" style="background:#8b5cf6; font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'INVESTIGATING')">Investigate</button>
+          <button class="btn-sm btn-blue" style="font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'ACKNOWLEDGED')">Acknowledge</button>
+          <button class="btn-sm btn-purple" style="font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'INVESTIGATING')">Investigate</button>
           {% elif ev.ack_status == 'INVESTIGATING' %}
-          <button class="btn-sm" style="background:var(--green); font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'RESOLVED')">Resolve</button>
+          <button class="btn-sm btn-green" style="font-size:0.75rem; padding:3px 8px;" onclick="ackAlert({{ ev.id }}, 'RESOLVED')">Resolve</button>
           {% endif %}
         </div>
       </div>

@@ -8,8 +8,8 @@
   <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
     <span>🛡 Baseline Management & Verification</span>
     <div class="btn-group">
-      <button class="btn-sm" style="background:var(--green); font-weight:600;" onclick="triggerFimScan()">⚡ Run Integrity Scan Now</button>
-      <a href="/api/export/fim.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
+      <button class="btn-sm btn-green" style="font-weight:600;" onclick="triggerFimScan()">⚡ Run Integrity Scan Now</button>
+      <a href="/api/export/fim.csv" class="btn-sm btn-accent">Export CSV</a>
       <a href="/api/export/fim.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
     </div>
   </div>
@@ -21,7 +21,7 @@
       <label style="display:flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;">
         <input type="checkbox" id="fim-recursive-input" checked /> Recursive Scan
       </label>
-      <button type="submit" class="btn-sm" style="background:var(--blue); padding:8px 16px;">+ Add / Update Baseline</button>
+      <button type="submit" class="btn-sm btn-blue" style="padding:8px 16px;">+ Add / Update Baseline</button>
     </form>
     <div id="scan-status-alert" style="display:none; margin-top:14px; padding:10px 14px; border-radius:4px; font-size:0.9rem;"></div>
   </div>
@@ -55,7 +55,7 @@
           <td>{{ b.file_size }} B</td>
           <td class="mono">{{ b.updated_at|datetimeformat }}</td>
           <td>
-            <button class="btn-sm" style="background:var(--red); padding:3px 8px; font-size:0.75rem;" data-path="{{ b.file_path }}" onclick="removeBaseline(this.dataset.path)">Remove</button>
+            <button class="btn-sm btn-red" style="padding:3px 8px; font-size:0.75rem;" data-path="{{ b.file_path }}" onclick="removeBaseline(this.dataset.path)">Remove</button>
           </td>
         </tr>
         {% else %}

@@ -10,9 +10,9 @@
     <code class="mono" style="background:var(--bg-card); padding:4px 8px; border-radius:4px; font-size:0.85rem;">{{ watch_dir }}</code>
   </div>
   <div class="btn-group">
-    <a href="/fim" class="btn-sm" style="background:var(--green); font-weight:600;">🔐 FIM Verification</a>
-    <a href="/incidents" class="btn-sm" style="background:var(--blue); font-weight:600;">🔍 Incidents</a>
-    <a href="/api/export/events.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
+    <a href="/fim" class="btn-sm btn-green" style="font-weight:600;">🔐 FIM Verification</a>
+    <a href="/incidents" class="btn-sm btn-blue" style="font-weight:600;">🔍 Incidents</a>
+    <a href="/api/export/events.csv" class="btn-sm btn-accent">Export CSV</a>
     <a href="/api/export/events.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
   </div>
 </div>
@@ -82,7 +82,7 @@
 <div class="panel" style="margin-bottom:20px; border-left:4px solid var(--red);">
   <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
     <span>🚨 Active Security Incidents Requiring Investigation</span>
-    <a href="/incidents" class="btn-sm" style="background:var(--accent);">View All Incidents →</a>
+    <a href="/incidents" class="btn-sm btn-accent">View All Incidents →</a>
   </div>
   <div class="panel-body p0">
     <table class="data-table">
@@ -99,7 +99,7 @@
           <td class="cell-wide"><strong>{{ inc.title }}</strong></td>
           <td class="mono truncate" style="max-width:220px;" title="{{ inc.primary_entity }}">{{ inc.primary_entity }}</td>
           <td><span class="badge badge-blue">{{ inc.event_count }} events</span></td>
-          <td><a href="/incident/{{ inc.incident_id }}" class="btn-sm" style="background:var(--accent);">Inspect Incident →</a></td>
+          <td><a href="/incident/{{ inc.incident_id }}" class="btn-sm btn-accent">Inspect Incident →</a></td>
         </tr>
         {% endfor %}
       </tbody>

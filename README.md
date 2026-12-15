@@ -136,7 +136,7 @@ flowchart TB
 * **Limits**: it reacts to changes, never to reading. Programs that already have a file open can finish writing to it, and anyone who may change the folder's permissions (its owner, an administrator, root) can undo the lock; doing so raises an alert. It limits damage and is not a replacement for backups. Docker and network drives may ignore permission changes, which is reported instead of claimed as a lock. The terminal monitor never locks.
 
 ### 6. ⏳ Security Incident Timeline & Temporal Correlation
-* **Automatic Correlation**: Clusters related suspicious events within a configurable window (default 300 s) into structured incident tickets (`INC-YYYYMMDD-HHMMSS-mmm-xxxxxxxx`), grouped by the same target file or the same attributed process.
+* **Automatic Correlation**: Clusters related suspicious events within a configurable window (default 300 s) into structured incident tickets (such as `INC-7KQ2-M9XD`), grouped by the same target file or the same attributed process.
 * **Fact vs. Hypothesis Separation**: Strictly separates concrete filesystem facts (timestamp, path, user, operation) from heuristic correlation hypotheses in the incident timeline.
 * **Incident Lifecycle**: Manage incident status (`OPEN`, `INVESTIGATING`, `RESOLVED`, `FALSE_POSITIVE`).
 

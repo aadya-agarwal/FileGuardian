@@ -20,11 +20,13 @@ _UNATTRIBUTED = {"", "unknown", "unattributed", "exited", "access-denied", None}
 
 
 def _generate_incident_id() -> str:
-    now = time.time()
-    t_str = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
-    msec = int((now % 1) * 1000)
-    # Random suffix: two incidents created in the same millisecond must not collide
-    return f"INC-{t_str}-{msec:03d}-{secrets.token_hex(4)}"
+    """
+    INC-7KQ2-M9XD: random, and easy to read out. It holds no date: that would be the server's,
+    which contradicts the local time shown next to it. Letters and digits that look alike
+    (0/O, 1/I/L) are left out.
+    """
+    code = "".join(secrets.choice("23456789ABCDEFGHJKMNPQRSTUVWXYZ") for _ in range(8))
+    return f"INC-{code[:4]}-{code[4:]}"
 
 
 def process_event_for_incidents(ev: dict) -> Optional[str]:

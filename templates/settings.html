@@ -20,6 +20,14 @@
         <button class="btn-primary" onclick="applyThreshold()">Update Threshold</button>
       </div>
 
+      <label class="field-label mt" for="s-protected" style="margin-top:12px; display:block;">Protected Files and Folders (one per line)</label>
+      <div class="input-row">
+        <textarea id="s-protected" class="form-input protected-list" rows="4" spellcheck="false" autocapitalize="none" placeholder="finance/payroll.csv" aria-describedby="s-protected-notes">{{ config.PROTECTED_FILES|join('\n') }}</textarea>
+        <button class="btn-primary" onclick="applyProtected()">Save</button>
+      </div>
+      <p class="lock-note">Every change to these raises a high or critical alert. Names are looked up inside the monitored folder, or use a full path.</p>
+      <ul id="s-protected-notes" class="seal-notes" role="status" aria-live="polite"></ul>
+
       <label class="field-label mt" style="margin-top:12px; display:block;">Protected File Extensions (comma separated)</label>
       <div class="input-row">
         <input type="text" id="s-exts" class="form-input" value="{{ config.PROTECTED_EXTENSIONS|join(',') }}" style="flex:1; padding:6px 10px; background:var(--bg-main); color:var(--text); border:1px solid var(--border); border-radius:4px;"/>
@@ -278,7 +286,7 @@ async function settingsCall(method, url, body){
     const r = await fetch(url, {method, headers: {'Content-Type': 'application/json'},
                                 body: body === undefined ? undefined : JSON.stringify(body)});
     const data = await r.json().catch(() => ({}));
-    return {ok: r.ok && data.ok !== false, error: data.error || ('Request failed (' + r.status + ')')};
+    return {data, ok: r.ok && data.ok !== false, error: data.error || ('Request failed (' + r.status + ')')};
   } catch (e) { return {ok: false, error: 'Could not reach the server.'}; }
 }
 async function applySetting(body, successText){
@@ -295,6 +303,14 @@ function applyThreshold(){
     const same = document.getElementById('thr-REPEATED_ACCESS');
     if (ok && same) same.value = val;
   });
+}
+async function applyProtected(){
+  const field = document.getElementById('s-protected'), notes = document.getElementById('s-protected-notes');
+  const res = await settingsCall('POST', '/api/settings', {protected_files: field.value.split('\n')});
+  showMsg('settings-msg', res.ok ? 'Protected files saved.' : res.error, res.ok);
+  if (!res.ok) return;
+  field.value = res.data.protected_files.join('\n');
+  notes.replaceChildren(...res.data.notes.map(text => Object.assign(document.createElement('li'), {textContent: text})));
 }
 function applyExts(){
   applySetting({protected_extensions: document.getElementById('s-exts').value.split(',').map(s=>s.trim()).filter(Boolean)}, 'Extensions updated.');

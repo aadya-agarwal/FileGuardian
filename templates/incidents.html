@@ -10,7 +10,7 @@
   </div>
   <div style="display:flex; gap:10px; align-items:center;">
     <div class="dropdown btn-group">
-      <a href="/api/export/incidents.csv" class="btn-sm" style="background:var(--accent);">Export CSV</a>
+      <a href="/api/export/incidents.csv" class="btn-sm btn-accent">Export CSV</a>
       <a href="/api/export/incidents.json" class="btn-sm" style="background:var(--bg-card); color:var(--text);">Export JSON</a>
     </div>
   </div>
@@ -84,7 +84,7 @@
             <span class="badge badge-status-{{ inc.status.lower() }}">{{ inc.status }}</span>
           </td>
           <td>
-            <a href="/incident/{{ inc.incident_id }}" class="btn-sm" style="background:var(--accent);">Inspect →</a>
+            <a href="/incident/{{ inc.incident_id }}" class="btn-sm btn-accent">Inspect →</a>
           </td>
         </tr>
         {% else %}

@@ -373,6 +373,8 @@ def init_db():
                 """)
 
                 conn.execute(seal.SCHEMA)
+                if config.IS_WINDOWS:
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_fim_path_nocase ON fim_baseline(file_path COLLATE NOCASE)")
                 sealed = conn.execute("SELECT 1 FROM seal_log LIMIT 1").fetchone()
             if not sealed:
                 with _sealed_write() as (conn, sealer):
@@ -732,6 +734,10 @@ def upsert_fim_baseline(entry: dict) -> bool:
     }
     try:
         with _sealed_write() as (conn, sealer):
+            # Baselined again after its name changed from app.conf to APP.CONF: one file, one entry
+            for old in _same_file_in_other_case(conn, params["file_path"]):
+                conn.execute("DELETE FROM fim_baseline WHERE file_path=?", (old["file_path"],))
+                sealer.baseline(old["file_path"])
             conn.execute(sql, params)
             sealer.baseline(params["file_path"])
         return True
@@ -740,11 +746,28 @@ def upsert_fim_baseline(entry: dict) -> bool:
         return False
 
 
+# Windows file names ignore case, so a baselined app.conf is still the same file as APP.CONF
+_PATH_CASE = "COLLATE NOCASE" if config.IS_WINDOWS else ""
+
+
+def _same_file_in_other_case(conn, file_path: str) -> list:
+    """Baseline rows for the same Windows file under a differently written name."""
+    if not config.IS_WINDOWS:
+        return []
+    if file_path.isascii():
+        rows = conn.execute("SELECT * FROM fim_baseline WHERE file_path=? COLLATE NOCASE", (file_path,)).fetchall()
+    else:                                        # SQLite's NOCASE only knows A to Z
+        wanted = os.path.normcase(file_path)
+        rows = [r for r in conn.execute("SELECT * FROM fim_baseline") if os.path.normcase(r["file_path"]) == wanted]
+    return [r for r in rows if r["file_path"] != file_path]
+
+
 def get_fim_baseline(file_path: str = None) -> list:
     try:
         with get_read_db() as conn:
             if file_path:
-                rows = conn.execute("SELECT * FROM fim_baseline WHERE file_path=?", (file_path,)).fetchall()
+                rows = conn.execute("SELECT * FROM fim_baseline WHERE file_path=?", (file_path,)).fetchall() \
+                    or _same_file_in_other_case(conn, file_path)
             else:
                 rows = conn.execute("SELECT * FROM fim_baseline ORDER BY file_path ASC").fetchall()
             return [dict(r) for r in rows]
@@ -758,7 +781,8 @@ def get_fim_paths_at_or_under(path: str) -> list:
     prefix = path.rstrip(os.sep) + os.sep
     try:
         with get_read_db() as conn:
-            rows = conn.execute("SELECT file_path FROM fim_baseline WHERE file_path = ? OR (file_path > ? AND file_path < ?)",
+            rows = conn.execute(f"""SELECT file_path FROM fim_baseline WHERE file_path = ? {_PATH_CASE}
+                                    OR (file_path > ? {_PATH_CASE} AND file_path < ? {_PATH_CASE})""",
                                 (path, prefix, prefix[:-1] + chr(ord(os.sep) + 1))).fetchall()
             return [r["file_path"] for r in rows]
     except Exception as exc:
