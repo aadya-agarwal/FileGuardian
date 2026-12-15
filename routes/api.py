@@ -10,7 +10,7 @@ import logging
 from flask import Blueprint, jsonify, request, Response
 
 from database import db
-from core import folder_lock, monitor, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking
+from core import folder_lock, monitor, notify, permission_analyzer, process_attribution, fim, incident_manager, exporter, benchmarking, scan_schedule
 from core.policy_engine import refresh_rules_from_db
 from core import demo as demo_scenario
 from core import auth
@@ -465,11 +465,20 @@ def _protected_notes(paths: list) -> list:
 def update_settings():
     data = request.get_json(silent=True) or {}
     # Check everything before changing anything
+    if "repeated_access_threshold" in data:
+        _int(data["repeated_access_threshold"], "repeated_access_threshold", 10, 1, 100_000)
     for name in ("protected_extensions", "approved_processes", "unauthorized_users"):
         if name in data:
             data[name] = _text_list(data[name], name)
     if "protected_files" in data:
         data["protected_files"] = _protected_paths(data["protected_files"])
+    if scan_schedule.SETTING in data:
+        data[scan_schedule.SETTING] = _int(data[scan_schedule.SETTING], scan_schedule.SETTING, 0, 0, scan_schedule.MAX_MINUTES)
+    if notify.SETTING in data and data[notify.SETTING] not in notify.LEVELS:
+        raise BadRequest(f"'{notify.SETTING}' must be one of {list(notify.LEVELS)}")
+    for name in (scan_schedule.SETTING, notify.SETTING):
+        if name in data:
+            db.set_policy_config(name, data[name], user=auth.actor())
     if "repeated_access_threshold" in data:
         t = _int(data["repeated_access_threshold"], "repeated_access_threshold", 10, 1, 100_000)
         config.REPEATED_ACCESS_THRESHOLD = t
@@ -494,6 +503,32 @@ def update_settings():
     if "protected_files" in data:
         result.update(protected_files=data["protected_files"], notes=_protected_notes(data["protected_files"]))
     return jsonify(result)
+
+
+# ─── Alert emails ─────────────────────────────────────────────────────────────
+
+EMAIL_TESTS = SlidingWindowLimiter(limit=3, window_secs=300)
+
+
+@api_bp.route("/notifications")
+def notifications():
+    return jsonify({"configured": notify.configured(), "to": config.ALERT_EMAIL_TO, "server": config.SMTP_HOST,
+                    "min_severity": notify.min_severity(), "last_sent": notify.last_sent, "last_error": notify.last_error,
+                    "scan_every_minutes": scan_schedule.every_minutes(), "next_scan": scan_schedule.next_run()})
+
+
+@api_bp.route("/notifications/test", methods=["POST"])
+def test_notification():
+    if not notify.configured():
+        raise BadRequest("Emails are not set up: set FILEGUARDIAN_SMTP_HOST and FILEGUARDIAN_ALERT_EMAIL_TO")
+    allowed, retry = EMAIL_TESTS.hit("all")
+    if not allowed:
+        return jsonify({"error": f"Too many test emails. Try again in {retry:.0f} s."}), 429
+    try:
+        notify.send_test()
+    except Exception:
+        return jsonify({"error": f"Not sent: {notify.last_error}."}), 502
+    return jsonify({"ok": True})
 
 
 # ─── Monitored Files / Info ───────────────────────────────────────────────────

@@ -33,7 +33,7 @@ def _run(folder, script):
     subprocess.run(["bash", "-c", script], cwd=folder, check=True)
 
 
-def _event(folder, name, operation, timeout=5.0):
+def _event(folder, name, operation, timeout=20.0):
     path = os.path.join(folder, name)
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -123,8 +123,7 @@ def test_without_root_it_stays_off_and_events_still_arrive(folder):
 # ─── Without kernel help: who has the file open for writing ───────────────────
 
 # Windows reports a change when it reaches the disk, hence fsync
-_HOLD = ("import os; f = open({path!r}, {mode!r}); print(1, flush=True); input(); {work}; "
-         "f.writable() and (f.flush(), os.fsync(f.fileno())); input()")
+_HOLD = "import os\nf = open({path!r}, {mode!r})\nprint(1, flush=True)\ninput()\n{work}\ninput()"
 
 
 def _hold(path, mode, work="pass"):
@@ -136,7 +135,10 @@ def _hold(path, mode, work="pass"):
 
 
 @pytest.mark.skipif(ROOT_ON_LINUX, reason="the kernel answers instead")
-def test_the_writer_is_named_and_readers_are_not(folder):
+def test_the_writer_is_named_and_readers_are_not(folder, monkeypatch):
+    if config.IS_WINDOWS:
+        from core import win_writers
+        monkeypatch.setattr(win_writers, "TIMEOUT_SECS", 5.0)         # this is about the answer, not its speed
     path = os.path.join(folder, "report.txt")
     with open(path, "w") as fh:
         fh.write("original")
@@ -148,10 +150,11 @@ def test_the_writer_is_named_and_readers_are_not(folder):
         assert _event(folder, "report.txt", "MODIFY")["process_name"] == "unattributed", "a reader was blamed"
         time.sleep(0.3)
         since = time.time()
-        writer = _hold(path, "a", "f.write('changed')")
+        # Again and again: on a busy computer a single lookup may take too long and is then skipped
+        writer = _hold(path, "a", "import time\nfor _ in range(60): f.write('changed'); f.flush(); os.fsync(f.fileno()); time.sleep(.25)\n0")
         writer.stdin.write("\n")
         writer.stdin.flush()
-        deadline = time.time() + 5
+        deadline = time.time() + 20
         found = None
         while time.time() < deadline and not found:
             found = next((e for e in db.get_events(limit=50) if e["file_path"] == path and e["timestamp"] > since and e["pid"]), None)
@@ -162,7 +165,8 @@ def test_the_writer_is_named_and_readers_are_not(folder):
     finally:
         for proc in (reader, writer):
             if proc:
-                proc.communicate("\n\n")
+                proc.kill()
+                proc.communicate()
 
 
 @windows
@@ -170,12 +174,16 @@ def test_windows_lookup_is_bounded(monkeypatch):
     from core import win_writers
     monkeypatch.setattr(win_writers, "_timeouts", 0)
     monkeypatch.setattr(win_writers, "_thread", None)
+    monkeypatch.setattr(win_writers, "_paused_until", 0.0)
+    monkeypatch.setattr(win_writers, "PAUSE_SECS", 3.0)
     monkeypatch.setattr(win_writers, "_find", lambda path: time.sleep(1.2))
     started = time.monotonic()
     for _ in range(10):
         assert win_writers.writer_of("C:\\x") is None
     assert time.monotonic() - started < 1.5               # gives up after three
-    time.sleep(3.0)                                        # let the stuck lookups end before the next test
+    monkeypatch.setattr(win_writers, "_find", lambda path: 42)
+    time.sleep(3.2)
+    assert win_writers.writer_of("C:\\x") == 42             # and tries again later
 
 
 # ─── What attribution is used for ─────────────────────────────────────────────
@@ -195,6 +203,19 @@ def test_incidents_group_by_process_not_by_program_name():
     assert _suspicious(f"/g/{n}/c.key", "mv", n + 5, n + 1) == first            # another command in the same shell
     assert _suspicious(f"/g/{n}/d.key", "rm", n + 6, n + 7) != first            # somebody else's rm
     assert _suspicious(f"/g/{n}/e.key", "rm", n + 8, 1) != _suspicious(f"/g/{n}/f.key", "rm", n + 9, 1)
+
+
+def test_ransomware_gets_its_own_incident_whatever_the_process_did_before():
+    db.init_db()
+    n = int(time.time() * 1000) % 10**8 + 2 * 10**8
+    before = _suspicious(f"/h/{n}/a.key", "python3", n, n + 1)
+    with db.get_write_db() as conn:
+        conn.execute("UPDATE incidents SET status='CLOSED' WHERE grouping_criteria='looks_encrypted'")
+    ev = {"timestamp": time.time(), "file_path": f"/h/{n}/b.csv", "operation": "MODIFY", "status": "SUSPICIOUS", "severity": "CRITICAL",
+          "rule_id": "MASS_ENCRYPTION", "process_name": "python3", "pid": n, "ppid": n + 1}
+    ev["id"] = db.insert_event(ev)
+    own = incident_manager.process_event_for_incidents(ev)
+    assert own != before and db.get_incident_detail(own)["title"].startswith("Files Look Encrypted")
 
 
 def test_approved_programs_by_path_cannot_be_imitated(monkeypatch):

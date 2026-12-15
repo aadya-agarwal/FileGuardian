@@ -178,7 +178,7 @@ _SELF_SERVICE = [
     ("PUT",  re.compile(r"^/api/auth/password$")),
 ]
 # Reads that expose accounts or host internals
-_ADMIN_READS = re.compile(r"^/api/(users(/|$)|process/|env$)")
+_ADMIN_READS = re.compile(r"^/api/(users(/|$)|process/|env$|notifications$)")
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

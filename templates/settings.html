@@ -80,12 +80,37 @@
   </div>
 </div>
 
+<!-- Scheduled scans and alert emails -->
+{% if current_user and current_user.role == 'admin' and not demo_mode %}
+<section class="panel" aria-labelledby="auto-title" style="margin-top:20px;">
+  <div class="panel-header" id="auto-title">⏰ Scheduled scans and alert emails</div>
+  <div class="panel-body">
+    <form id="auto-form" class="acct-form">
+      <div class="acct-row">
+        <label>Full integrity scan
+          <select id="auto-scan">
+            <option value="0">only when I click</option><option value="15">every 15 minutes</option><option value="60">every hour</option>
+            <option value="360">every 6 hours</option><option value="1440">every day</option><option value="10080">every week</option>
+          </select></label>
+        <label>Email me alerts from
+          <select id="auto-severity"><option>LOW</option><option>MEDIUM</option><option>HIGH</option><option>CRITICAL</option></select></label>
+        <button type="submit" class="btn-primary">Save</button>
+        <button type="button" class="btn-sm" id="auto-test">Send a test email</button>
+      </div>
+    </form>
+    <p class="lock-note" id="auto-scan-note"></p>
+    <p class="lock-note" id="auto-email-note"></p>
+    <p class="msg" id="auto-msg" role="status" aria-live="polite"></p>
+  </div>
+</section>
+{% endif %}
+
 <!-- Folder lock -->
 {% set is_admin = current_user and current_user.role == 'admin' and not demo_mode %}
 <section class="panel" id="folder-lock" aria-labelledby="lock-title" style="margin-top:20px;">
   <div class="panel-header" id="lock-title">🔒 Folder lock</div>
   <div class="panel-body">
-    <p class="acct-help">Makes a folder read-only when too many changes happen in it within 60 seconds, as ransomware does. Files can still be opened and read. An administrator {% if auth_enabled %}unlocks it with their password{% else %}unlocks it here{% endif %}.
+    <p class="acct-help">Makes a folder read-only when too many changes happen in it within 60 seconds, or as soon as several files look encrypted. Files can still be opened and read. An administrator {% if auth_enabled %}unlocks it with their password{% else %}unlocks it here{% endif %}.
       Start with a <strong>dry run</strong>: it only raises an alert when it would have locked, so you can pick a limit that your normal work never reaches.</p>
     <table class="data-table acct-table">
       <thead><tr><th>Folder</th><th>State</th><th>At the limit</th><th>Limit in 60 s</th><th>Unlock after (min)</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -368,6 +393,41 @@ function updateMonitorStatus(){
 }
 updateMonitorStatus();
 
+// ─── Scheduled scans and alert emails ────────────────────────────────────────
+if (document.getElementById('auto-form')) {
+  const say = (text, ok) => { const el = document.getElementById('auto-msg'); el.textContent = text; el.style.color = ok ? 'var(--green)' : 'var(--red)'; };
+  const load = async () => {
+    const d = await fetch('/api/notifications').then(r => r.json());
+    const scan = document.getElementById('auto-scan'), minutes = String(d.scan_every_minutes);
+    if (![...scan.options].some(o => o.value === minutes)) scan.add(new Option('every ' + minutes + ' minutes', minutes));
+    scan.value = minutes;
+    document.getElementById('auto-severity').value = d.min_severity;
+    document.getElementById('auto-scan-note').innerHTML = d.next_scan ? `Next scan: ${fgTime(Math.max(d.next_scan, Date.now() / 1000))}`
+      : d.scan_every_minutes ? 'Nothing to scan yet: approve a baseline on the FIM Integrity page first.' : '';
+    document.getElementById('auto-email-note').textContent = !d.configured
+      ? 'Emails are off. To turn them on, start FileGuardian with FILEGUARDIAN_SMTP_HOST, FILEGUARDIAN_SMTP_USER, FILEGUARDIAN_SMTP_PASSWORD and FILEGUARDIAN_ALERT_EMAIL_TO set.'
+      : 'Emails go to ' + d.to.join(', ') + ', at most one every 5 minutes.' + (d.last_error ? ' The last one failed: ' + d.last_error + '.' : '');
+    document.getElementById('auto-test').disabled = !d.configured;
+  };
+  load().catch(() => {});
+  document.getElementById('auto-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await settingsCall('POST', '/api/settings', {scan_every_minutes: Number(document.getElementById('auto-scan').value),
+                                                            email_min_severity: document.getElementById('auto-severity').value});
+    say(res.ok ? 'Saved.' : res.error, res.ok); load();
+  });
+  document.getElementById('auto-test').addEventListener('click', async e => {
+    e.target.disabled = true; say('Sending…', true);
+    const res = await settingsCall('POST', '/api/notifications/test');
+    say(res.ok ? 'Sent. Check your inbox, also the spam folder.' : res.error, res.ok); load();
+  });
+}
+
+function jumpToLink(){       // the page grew while loading: a link to one of its parts must still end up there
+  const part = location.hash && document.getElementById(location.hash.slice(1));
+  if (part) part.scrollIntoView({behavior: 'instant'});
+}
+
 // ─── Folder lock ─────────────────────────────────────────────────────────────
 const LOCK_ADMIN = {{ (current_user and current_user.role == 'admin' and not demo_mode)|tojson }};
 let lockRules = [];
@@ -404,10 +464,8 @@ async function loadLocks(){
     tbody.innerHTML = lockRules.map(lockRow).join('') || '<tr><td colspan="6" class="empty">No folders yet.</td></tr>';
   } catch (e) { tbody.innerHTML = `<tr><td colspan="6" class="empty">${esc(e.message)}</td></tr>`; }
 }
-loadLocks().then(() => {       // the page grew while loading: make the banner's link still end up here
-  if (location.hash === '#folder-lock') document.getElementById('folder-lock').scrollIntoView({behavior: 'instant'});
-});
-fgFeed.subscribe(ev => { if (ev.rule_id === 'FOLDER_LOCK') loadLocks(); });
+loadLocks().then(jumpToLink);
+fgFeed.subscribe((ev, justHappened) => { if (justHappened && ev.rule_id === 'FOLDER_LOCK') loadLocks(); });
 if (LOCK_ADMIN) {
   const tbody = document.getElementById('lock-tbody'), dialog = document.getElementById('unlock-dialog');
   const ruleOf = el => lockRules.find(r => String(r.id) === el.closest('tr').dataset.id);
@@ -492,7 +550,7 @@ async function sealCall(method, path, body){
   return data;
 }
 function loadSeals(){ return sealCall('GET', '').then(showSeals).catch(e => { document.getElementById('seal-result').textContent = e.message; }); }
-loadSeals();
+loadSeals().then(jumpToLink);
 if (document.getElementById('seal-form')) {
   const message = document.getElementById('seal-msg'), button = document.getElementById('seal-check');
   const say = (text, ok) => { message.textContent = text; message.style.color = ok ? 'var(--green)' : 'var(--red)'; };

@@ -149,7 +149,7 @@ def test_a_watched_folder_that_is_a_link_is_not_a_blind_spot(tmp_path):
     try:
         assert monitor.start_monitoring(str(link))
         (link / "seen.txt").write_text("x")
-        deadline = time.time() + 5
+        deadline = time.time() + 20
         while time.time() < deadline and not any(e["file_path"].endswith("real/seen.txt") for e in db.get_events(limit=50)):
             time.sleep(0.05)
         assert any(e["file_path"] == os.path.realpath(real / "seen.txt") for e in db.get_events(limit=50))

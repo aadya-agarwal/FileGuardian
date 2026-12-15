@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
 from database import db
-from core import folder_lock, log_integrity, monitor
+from core import folder_lock, log_integrity, monitor, notify, scan_schedule
 from core.policy_engine import refresh_rules_from_db
 from core.timefmt import iso_utc
 
@@ -104,6 +104,9 @@ def startup():
     # Start file monitoring
     monitor.start_monitoring(config.DEFAULT_WATCH_DIR)
 
+    scan_schedule.start()
+    notify.start()
+
     # Start perf sampler
     _perf_thread.start()
 
@@ -138,6 +141,8 @@ def shutdown():
     _perf_stop.set()
     folder_lock.stop()
     log_integrity.stop()
+    scan_schedule.stop()
+    notify.stop()
     if config.DEMO_MODE:
         from core import demo
         demo.stop()

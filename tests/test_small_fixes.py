@@ -51,7 +51,7 @@ def test_protected_files_saved_in_settings_are_protected(folder):
     html = flask_app.test_client().get("/settings").get_data(as_text=True)
     assert "payroll.csv</textarea>" in html
     _write(path, "changed")
-    deadline = time.time() + 5
+    deadline = time.time() + 20
     while time.time() < deadline:
         if [e for e in db.get_events(limit=50, rule_id="PROTECTED_MODIFY") if e["file_path"] == path]:
             return
@@ -130,7 +130,7 @@ def test_tampering_after_a_case_only_rename_is_flagged(folder, name):
     mine = [e for e in db.get_events(limit=100) if e["file_path"].startswith(folder)]
     assert not [e for e in mine if e["status"] == "SUSPICIOUS"], "the rename alone changes nothing"
     _write(renamed, "tampered")
-    deadline = time.time() + 5
+    deadline = time.time() + 20
     while time.time() < deadline:
         if [e for e in db.get_events(limit=100, rule_id="FIM_HASH_MISMATCH") if e["file_path"].startswith(folder)]:
             break

@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 _UNATTRIBUTED = {"", "unknown", "unattributed", "exited", "access-denied", None}
 
 
+_ENCRYPTION_RULES = ("MASS_ENCRYPTION", "LOOKS_ENCRYPTED")
+
+
 def _generate_incident_id() -> str:
     """
     INC-7KQ2-M9XD: random, and easy to read out. It holds no date: that would be the server's,
@@ -61,8 +64,14 @@ def process_event_for_incidents(ev: dict) -> Optional[str]:
             matched_inc_id = inc["incident_id"]
             break
 
+    # All files that look encrypted at about the same time are one attack
+    if not matched_inc_id and rule_id in _ENCRYPTION_RULES:
+        matched_inc_id = next((inc["incident_id"] for inc in db.get_incidents(status="OPEN", limit=50)
+                               if now - inc["updated_at"] <= window and inc["grouping_criteria"] == "looks_encrypted"), None)
+
     # Criteria 2: the same process, or one with the same parent, already caused another open incident
-    if not matched_inc_id and ev.get("pid") and process_name not in _UNATTRIBUTED:
+    # (not for encryption: ransomware must not disappear under the title of something smaller it did before)
+    if not matched_inc_id and ev.get("pid") and process_name not in _UNATTRIBUTED and rule_id not in _ENCRYPTION_RULES:
         matched_inc_id = db.find_open_incident_for_process(ev["pid"], ev.get("ppid"), since=now - window)
 
     if matched_inc_id:
@@ -98,6 +107,10 @@ def process_event_for_incidents(ev: dict) -> Optional[str]:
         title = f"Protected Resource Violation: {os.path.basename(path) or path}"
         grouping_criteria = "protected_resource_policy"
         summary = f"Violation of protected path policy ({rule_id}) on {path}."
+    elif rule_id in _ENCRYPTION_RULES:
+        title = f"Files Look Encrypted: {os.path.basename(os.path.dirname(path)) or path}"
+        grouping_criteria = "looks_encrypted"
+        summary = f"Files are turning into what looks like encrypted data, as ransomware does. First seen: {path}."
     elif rule_id == "LOG_TAMPERED":
         title = "FileGuardian's History Was Tampered With"
         grouping_criteria = "log_integrity"

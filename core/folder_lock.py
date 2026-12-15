@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 RULE_ID = "FOLDER_LOCK"
 MODES = ("dry_run", "on")
 WINDOW_SECS = 60.0
-SAME_CHANGE_SECS = 0.15          # the OS reports one save as several changes
+SAME_CHANGE_SECS = 1.0           # the OS reports one save as several changes, on a busy computer not at once
 MIN_THRESHOLD, MAX_THRESHOLD, DEFAULT_THRESHOLD = 5, 100_000, 50
 MAX_AUTO_UNLOCK = 7 * 24 * 60    # minutes
 QUIET_SECS = 300.0               # between two reports of a dry run, or of a lock that failed
@@ -95,7 +95,18 @@ def note_change(*paths: str) -> None:
         took = counter.add(path, now)
         if took is not None:
             counter.paused_until = float("inf")       # until the folder-lock thread has decided
-            _jobs.put((counter.rule_id, took))
+            _jobs.put((counter.rule_id, f"{counter.threshold} changes in {max(took, 0.1):.1f} s"))
+
+
+def _on_event(ev: dict) -> None:
+    """Files that look encrypted lock the folder at once, however few changes there were."""
+    if not ev.get("mass_encryption"):
+        return
+    path, now = os.path.normcase(ev["file_path"]), time.monotonic()
+    for counter in _counters.values():
+        if counter.covers(path) and now >= counter.paused_until:
+            counter.paused_until = float("inf")
+            _jobs.put((counter.rule_id, f"{ev['mass_encryption']} files that look encrypted"))
 
 
 # ─── Folder-lock thread ───────────────────────────────────────────────────────
@@ -103,23 +114,23 @@ def note_change(*paths: str) -> None:
 def _run() -> None:
     while not _stop.is_set():
         try:
-            rule_id, took = _jobs.get(timeout=1.0)
+            rule_id, what = _jobs.get(timeout=1.0)
         except queue.Empty:
             rule_id = None
         try:
             if rule_id is not None:
-                _limit_reached(rule_id, took)
+                _limit_reached(rule_id, what)
             _unlock_expired()
         except Exception:
             logger.exception("Folder lock failed")
 
 
-def _limit_reached(rule_id: int, took: float) -> None:
+def _limit_reached(rule_id: int, what: str) -> None:
     with _state_lock:
         rule = db.get_folder_lock(rule_id)
         if rule is None or rule["locked_at"]:
             return
-        folder, what = rule["folder"], f"{rule['threshold']} changes in {max(took, 0.1):.1f} s"
+        folder = rule["folder"]
         if rule["mode"] == "on":
             try:
                 _lock(rule, f"Folder locked after {what}", "unknown")
@@ -370,6 +381,8 @@ def start() -> None:
         _counters = {}
         _reload()
     monitor.add_change_listener(note_change)
+    monitor.remove_event_callback(_on_event)
+    monitor.add_event_callback(_on_event)
     if _worker is None or not _worker.is_alive():
         _stop.clear()
         _worker = threading.Thread(target=_run, daemon=True, name="folder-lock")
@@ -380,6 +393,7 @@ def stop() -> None:
     """Stop counting. Nothing is unlocked: stopping FileGuardian must not be a way around a lock."""
     global _worker
     monitor.remove_change_listener(note_change)
+    monitor.remove_event_callback(_on_event)
     _stop.set()
     if _worker is not None:
         _worker.join(timeout=3)

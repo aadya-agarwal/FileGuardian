@@ -7,10 +7,14 @@ Rules and configurations are loaded from SQLite at startup and dynamically refre
 when configuration updates occur.
 """
 import os
+import time
 import logging
+import threading
+from collections import OrderedDict
 from typing import Optional, Tuple, Set
 
 import config
+from core.encryption import original_name
 from core.process_attribution import record_access
 
 logger = logging.getLogger(__name__)
@@ -183,6 +187,44 @@ def rule_unauthorized_user(ev: dict) -> Optional[Tuple[str, str, str]]:
     return None
 
 
+_encrypted_lock = threading.Lock()
+_encrypted: "OrderedDict[str, float]" = OrderedDict()      # files that looked encrypted -> when
+ENCRYPTION_WINDOW_SECS = 60.0
+
+
+def _count_encrypted(path: str) -> int:
+    """How many different files looked encrypted in the last minute, this one included."""
+    key, now = _norm(original_name(path)), time.monotonic()      # x.docx, then x.docx.locked: one file
+    with _encrypted_lock:
+        _encrypted.pop(key, None)
+        _encrypted[key] = now
+        while next(iter(_encrypted.values())) < now - ENCRYPTION_WINDOW_SECS or len(_encrypted) > 100_000:
+            _encrypted.popitem(last=False)
+        return len(_encrypted)
+
+
+@rule("MASS_ENCRYPTION")
+def rule_mass_encryption(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """MASS_ENCRYPTION: Several files turned into what looks like encrypted data: ransomware at work."""
+    if not ev.get("looks_encrypted"):
+        return None
+    count = _count_encrypted(ev["file_path"])
+    if count < config.MASS_ENCRYPTION_THRESHOLD:
+        return None
+    ev["mass_encryption"] = count             # also when another rule gives the alert its name
+    return (SEV_CRITICAL,
+            f"Possible ransomware: {count} files look encrypted within 60 s. This one is {ev['looks_encrypted']}: {ev['file_path']}",
+            "MASS_ENCRYPTION")
+
+
+@rule("LOOKS_ENCRYPTED")
+def rule_looks_encrypted(ev: dict) -> Optional[Tuple[str, str, str]]:
+    """LOOKS_ENCRYPTED: A file's content no longer fits its name and looks encrypted."""
+    if ev.get("looks_encrypted"):
+        return (SEV_HIGH, f"File looks encrypted, {ev['looks_encrypted']}: {ev['file_path']}", "LOOKS_ENCRYPTED")
+    return None
+
+
 @rule("FIM_HASH_MISMATCH")
 def rule_fim_hash_mismatch(ev: dict) -> Optional[Tuple[str, str, str]]:
     """FIM_HASH_MISMATCH: SHA-256 hash does not match approved baseline."""
@@ -240,7 +282,7 @@ _enabled_rules: Set[str] = {
     "PROTECTED_DELETE", "PROTECTED_MODIFY", "REPEATED_ACCESS",
     "PERM_CHANGE", "SENSITIVE_EXT", "UNAUTHORIZED_USER",
     "FIM_HASH_MISMATCH", "FIM_FILE_DELETED", "FIM_METADATA_DRIFT",
-    "PERMISSION_DRIFT",
+    "PERMISSION_DRIFT", "MASS_ENCRYPTION", "LOOKS_ENCRYPTED",
 }
 
 
@@ -254,6 +296,8 @@ def refresh_rules_from_db():
         for r in rows:
             if r["rule_id"] == "REPEATED_ACCESS" and r.get("threshold"):
                 config.REPEATED_ACCESS_THRESHOLD = int(r["threshold"])
+            if r["rule_id"] == "MASS_ENCRYPTION" and r.get("threshold"):
+                config.MASS_ENCRYPTION_THRESHOLD = int(r["threshold"])
 
         # Also load dynamic policy configs
         p_cfg = get_policy_config()

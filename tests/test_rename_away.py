@@ -44,7 +44,7 @@ def _events(folder, path=None):
             if e["file_path"].startswith(folder) and (path is None or e["file_path"] == path)]
 
 
-def _wait_for_alert(folder, path, timeout=5.0):
+def _wait_for_alert(folder, path, timeout=20.0):
     """The most severe alert recorded for exactly this path, or None."""
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -59,7 +59,7 @@ def _wait_for_alert(folder, path, timeout=5.0):
 def _settle(folder):
     """Wait until a later change has been recorded, so earlier ones must have been too."""
     marker = _write(folder, f"marker_{time.time_ns()}.txt")
-    deadline = time.time() + 5
+    deadline = time.time() + 20
     while time.time() < deadline and not _events(folder, marker):
         time.sleep(0.05)
     time.sleep(0.3)

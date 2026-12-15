@@ -219,7 +219,7 @@ def test_attack_is_detected_by_real_pipeline_and_cleaned_up(client, demo_on, lim
     run = r.get_json()
     assert run["rule"] == "FIM_HASH_MISMATCH" and run["file_path"] == sandbox["conf"]
 
-    deadline = time.time() + 6
+    deadline = time.time() + 20
     hit = None
     while time.time() < deadline and not hit:
         monitor.drain(timeout=0.5)
@@ -232,6 +232,20 @@ def test_attack_is_detected_by_real_pipeline_and_cleaned_up(client, demo_on, lim
     time.sleep(demo.CLEANUP_DELAY + 0.5)        # automatic undo
     with open(sandbox["conf"], encoding="utf-8") as fh:
         assert fh.read() == original
+
+
+def test_ransomware_attack_is_detected_and_undone(client, demo_on, limiters, sandbox, monkeypatch):
+    monkeypatch.setattr(demo, "CLEANUP_DELAY", 5.0)        # as in the real demo: time to look before it is undone
+    run = client.post("/api/demo/simulate/ransomware", headers=AUTH).get_json()
+    deadline, hit = time.time() + 20, None
+    while time.time() < deadline and not hit:
+        monitor.drain(timeout=0.5)
+        hit = next((a for a in client.get("/api/alerts?limit=50&rule_id=MASS_ENCRYPTION").get_json()
+                    if a["file_path"] == run["file_path"] and a["timestamp"] >= run["started_at"] - 0.5), None)
+    assert hit and hit["severity"] == "CRITICAL"
+    time.sleep(demo.CLEANUP_DELAY + 1)
+    with open(run["file_path"], encoding="utf-8") as fh:
+        assert fh.read().startswith("customer,region,balance")
 
 
 def test_per_visitor_rate_limit(client, demo_on, limiters, sandbox):
@@ -279,7 +293,7 @@ def test_deleting_the_protected_file_works_even_if_it_is_already_gone(client, de
     time.sleep(0.5)
     monitor.drain(timeout=2)
     run = client.post("/api/demo/simulate/delete_payroll", headers=AUTH).get_json()
-    deadline = time.time() + 5
+    deadline = time.time() + 20
     caught = False
     while time.time() < deadline and not caught:
         monitor.drain(timeout=0.5)

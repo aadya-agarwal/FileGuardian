@@ -57,7 +57,17 @@ def _paths(root: str) -> dict:
         "key":       os.path.join(root, "secrets", "deploy.key"),
         "access":    os.path.join(root, "app", "access_history.txt"),
         "script":    os.path.join(root, "app", "backup.sh"),
+        "customer":  os.path.join(root, "customers", "region_6.csv"),
     }
+
+
+def _customer_files(p: dict) -> list:
+    return [p["customer"].replace("region_6", f"region_{n}") for n in range(1, 7)]
+
+
+def _customer_text(path: str) -> str:
+    region = os.path.basename(path)[:-4]
+    return "customer,region,balance\n" + "".join(f"Example customer {i},{region},{i * 37 % 900}\n" for i in range(60))
 
 
 def _write(path: str, text: str, mode: str = "w") -> None:
@@ -74,6 +84,8 @@ def prepare_sandbox(root: str) -> dict:
     _write(p["conf"], _ORIGINAL_CONF)
     _write(p["payroll"], "employee,salary\nA. Example,100\n")
     _write(p["access"], "")
+    for path in _customer_files(p):
+        _write(path, _customer_text(path))
     _write(p["script"], "#!/bin/sh\necho backup\n")
     try:
         os.chmod(p["script"], 0o755)
@@ -117,6 +129,16 @@ def _actions(p: dict) -> dict:
             _write(p["access"], f"entry #{i}\n", "a")
             time.sleep(0.05)
 
+    def encrypt_customers():
+        for path in _customer_files(p):
+            with open(path, "wb") as fh:
+                fh.write(os.urandom(4096))          # what encrypted data looks like; nothing is lost
+            time.sleep(0.05)
+
+    def restore_customers():
+        for path in _customer_files(p):
+            _write(path, _customer_text(path))
+
     def truncate_access():
         _write(p["access"], "")
 
@@ -143,6 +165,7 @@ def _actions(p: dict) -> dict:
         "drop_key": drop_key, "remove_key": remove_key,
         "burst_access": burst_access, "truncate_access": truncate_access,
         "world_writable": world_writable, "fix_permissions": fix_permissions,
+        "encrypt_customers": encrypt_customers, "restore_customers": restore_customers,
         "delete_payroll": delete_payroll, "restore_payroll": restore_payroll,
     }
 
@@ -158,7 +181,9 @@ def _scenario(p: dict):
         ("Burst of writes to one file", a["burst_access"]),
         ("Backup script made world-writable", a["world_writable"]),
         ("Protected payroll.csv deleted", a["delete_payroll"]),
+        ("Ransomware: customer files turned into random data", a["encrypt_customers"]),
         ("Cleanup: config restored to approved baseline", a["restore_conf"]),
+        ("Cleanup: customer files restored", a["restore_customers"]),
         ("Cleanup: key removed", a["remove_key"]),
         ("Cleanup: permissions fixed", a["fix_permissions"]),
         ("Cleanup: payroll restored", a["restore_payroll"]),
@@ -169,6 +194,12 @@ def _scenario(p: dict):
 # ─── Visitor-triggered attacks ────────────────────────────────────────────────
 
 ATTACKS = {
+    "ransomware": {
+        "label": "Act like ransomware",
+        "detail": "Overwrites six customer files with random data, which is what encrypted files look like.",
+        "action": "encrypt_customers", "cleanup": "restore_customers",
+        "rule": "MASS_ENCRYPTION", "file": "customer",
+    },
     "tamper_config": {
         "label": "Tamper with a config file",
         "detail": "Disables TLS and adds an admin user in config/service.conf, which has an approved SHA-256 baseline.",

@@ -18,3 +18,11 @@ os.environ.setdefault("FILEGUARDIAN_AUTH", "off")
 
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+
+
+def pytest_runtest_logreport(report):
+    """On GitHub, also publish failures as annotations: the full logs can only be read when signed in."""
+    if report.failed and os.environ.get("GITHUB_ACTIONS"):
+        text = f"{report.nodeid} ({report.when})\n{str(report.longrepr)[-1500:]}"
+        print("\n::error title=Test failed::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"),
+              file=sys.__stdout__, flush=True)

@@ -35,7 +35,7 @@ from watchdog.events import (
 )
 
 import config
-from core import permission_analyzer, process_attribution, event_correlator, policy_engine, fim, incident_manager
+from core import encryption, permission_analyzer, process_attribution, event_correlator, policy_engine, fim, incident_manager
 from core.audit_monitor import AuditMonitor
 from core.kernel_watch import KernelWatch
 from database import db
@@ -421,8 +421,8 @@ def _ensure_worker():
     _worker.start()
 
 
-# Windows takes about 35 ms to answer who uses a file. In a burst, recording every change matters more.
-_LOOKUP_BACKLOG = 20
+# Windows takes 35 to 100 ms to answer who uses a file. In a burst, recording every change matters more.
+_LOOKUP_BACKLOG = 5
 
 _PROCESS_FIELDS = ("pid", "process_name", "exe", "cmdline", "username", "uid", "ppid", "parent_name",
                    "attribution_source", "attribution_confidence")
@@ -532,6 +532,8 @@ def _enrich_integrity(ev: dict) -> None:
     if op != "DELETE" and not policy_engine.is_busy_file(abs_path) and os.path.isfile(abs_path):
         if (ev.get("file_size") or 0) <= config.HASH_MAX_BYTES:
             ev["sha256"] = fim.calculate_sha256(abs_path)
+        if op in ("CREATE", "MODIFY", "RENAME") and not ev.get("moved_to"):
+            ev["looks_encrypted"] = encryption.looks_encrypted(abs_path)
 
     fim_anomaly = fim.check_file_against_baseline(abs_path, operation=op)
     if fim_anomaly and fim_anomaly.get("status") in ("HASH_MISMATCH", "FILE_DELETED", "METADATA_DRIFT"):

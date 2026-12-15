@@ -342,6 +342,8 @@ def init_db():
                     ("FIM_FILE_DELETED",    "File integrity violation: Baseline file deleted or renamed", 1, None),
                     ("FIM_METADATA_DRIFT",  "File integrity violation: Permission/owner drift",       1, None),
                     ("PERMISSION_DRIFT",    "Overly permissive or world-writable mode detected",      1, None),
+                    ("MASS_ENCRYPTION",     "Possible ransomware: several files look encrypted within a minute", 1, config.MASS_ENCRYPTION_THRESHOLD),
+                    ("LOOKS_ENCRYPTED",     "A file's content no longer fits its name and looks encrypted", 1, None),
                 ]
                 conn.executemany(
                     "INSERT OR IGNORE INTO policy_rules(rule_id, description, enabled, threshold) VALUES(?,?,?,?)",

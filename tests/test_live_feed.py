@@ -71,6 +71,13 @@ def test_live_page_uses_shared_feed_instead_of_polling():
     assert main.count("new EventSource(") == 1            # one stream per tab, shared
 
 
+def test_pages_let_go_of_their_stream():
+    """Browsers allow 6 connections per site: pages kept for the Back button held theirs, and the dashboard hung."""
+    main = open(os.path.join(ROOT, "static", "js", "main.js"), encoding="utf-8").read()
+    assert "addEventListener('pagehide', disconnect)" in main and "source.close()" in main
+    assert "addEventListener('visibilitychange', resume)" in main
+
+
 def test_feed_does_not_drop_events_saved_out_of_order():
     """An alert saved during a burst has a lower id than older changes; the feed used to skip it."""
     main = open(os.path.join(ROOT, "static", "js", "main.js"), encoding="utf-8").read()

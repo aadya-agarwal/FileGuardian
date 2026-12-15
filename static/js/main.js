@@ -104,6 +104,12 @@ function refreshAlertBadge() {
 }
 refreshAlertBadge();
 setInterval(refreshAlertBadge, 10000);
+let badgeTimer = null;
+/** For events, which can arrive by the dozen: one request for all of them. */
+function refreshAlertBadgeSoon() {
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(refreshAlertBadge, 200);
+}
 
 // ─── Shared live event feed ───────────────────────────────────────────────────
 // One Server-Sent Events connection per tab, shared by every page script.
@@ -111,11 +117,16 @@ setInterval(refreshAlertBadge, 10000);
 // If the stream cannot be used (server cap reached, proxy closes it), the feed
 // falls back to polling and retries the stream later. After every (re)connect it
 // fetches recent events once, so nothing is missed while disconnected.
+//
+// A browser opens at most 6 connections to one site, and a stream occupies one for as long as
+// it lives. So only the page in front may hold one: a tab in the background asks now and then
+// instead, and a page that is left lets go at once (the browser keeps it, stream included,
+// for the Back button: after six clicks every request used to hang).
 const fgFeed = (function () {
-  const POLL_MS = 3000, RETRY_STREAM_MS = 10000;
+  const POLL_MS = 3000, BACKGROUND_POLL_MS = 15000, RETRY_STREAM_MS = 10000;
   const handlers = [], statusHandlers = [];
   const seen = new Set();
-  let mode = 'connecting', source = null, pollTimer = null;
+  let mode = 'connecting', source = null, pollTimer = null, retryTimer = null, knowsThePast = false;
 
   function setMode(m) { mode = m; statusHandlers.forEach(h => { try { h(m); } catch (e) {} }); }
 
@@ -125,24 +136,32 @@ const fgFeed = (function () {
     if (!ev || (ev.id && seen.has(ev.id))) return;
     if (ev.id) seen.add(ev.id);
     if (seen.size > 5000) seen.delete(seen.values().next().value);
-    handlers.forEach(h => { try { h(ev); } catch (e) {} });
+    handlers.forEach(h => { try { h(ev, knowsThePast); } catch (e) {} });     // 2nd: did it just happen?
   }
 
   function catchUp() {
     return fetch('/api/events?limit=50')
       .then(r => r.json())
-      .then(evs => { if (Array.isArray(evs)) evs.slice().reverse().forEach(deliver); })
+      .then(evs => { if (Array.isArray(evs)) { evs.slice().reverse().forEach(deliver); knowsThePast = true; } })
       .catch(() => {});
   }
 
   function startPolling() {
     if (pollTimer) return;
     setMode('polling');
-    pollTimer = setInterval(catchUp, POLL_MS);
-    setTimeout(() => { stopPolling(); connect(); }, RETRY_STREAM_MS);
+    pollTimer = setInterval(catchUp, document.hidden ? BACKGROUND_POLL_MS : POLL_MS);
+    if (!document.hidden) retryTimer = setTimeout(() => { stopPolling(); connect(); }, RETRY_STREAM_MS);
   }
 
-  function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
+  function stopPolling() { clearInterval(pollTimer); clearTimeout(retryTimer); pollTimer = null; }
+
+  function disconnect() { stopPolling(); if (source) { source.close(); source = null; } }
+
+  function resume() { disconnect(); if (document.hidden) startPolling(); else connect(); }
+
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('pagehide', disconnect);
+  window.addEventListener('pageshow', e => { if (e.persisted) resume(); });      // back through the Back button
 
   function connect() {
     if (typeof EventSource === 'undefined') { startPolling(); return; }
@@ -163,15 +182,16 @@ const fgFeed = (function () {
     subscribe(handler) { handlers.push(handler); },
     onStatus(handler) { statusHandlers.push(handler); handler(mode); },
     catchUp,
-    start() { if (!source && !pollTimer) { connect(); } },
+    start() { if (!source && !pollTimer) { resume(); } },
   };
 })();
 
 // Alert badge + desktop notifications for suspicious events, on every page
-fgFeed.subscribe(function (ev) {
-  if (ev.rule_id === 'FOLDER_LOCK') refreshAlertBadge();      // also for an unlock, which is no alert
+fgFeed.subscribe(function (ev, justHappened) {
+  if (!justHappened) return;                                  // the page was just loaded with these
+  if (ev.rule_id === 'FOLDER_LOCK') refreshAlertBadgeSoon();  // also for an unlock, which is no alert
   if (ev.status !== 'SUSPICIOUS') return;
-  refreshAlertBadge();
+  refreshAlertBadgeSoon();
   if ('Notification' in window && Notification.permission === 'granted') {
     new Notification(`🚨 FileGuardian Alert: ${ev.rule_id || 'SUSPICIOUS'}`, {
       body: `${ev.reason || 'Anomaly detected'}\nPath: ${ev.file_path}`,   // plain text, not HTML

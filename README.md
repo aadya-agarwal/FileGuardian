@@ -10,9 +10,9 @@
 ### **[▶ Live demo: fileguardian-demo.onrender.com](https://fileguardian-demo.onrender.com)**
 <sub>Read-only public instance running the self-playing scenario below. Free hosting: if nobody has visited recently, the first load can take up to a minute while the server wakes up.</sub>
 
-![FileGuardian demo: live events, alerts, an integrity-breach incident and the FIM baseline](docs/demo.gif)
+![FileGuardian demo: live events with the responsible program, alerts, ransomware stopped by a folder lock, one incident, and deleted evidence detected](docs/demo.gif)
 
-<sub>Everything in this recording is real: a scripted scenario performs file operations in a sandbox folder and FileGuardian detects them live (tampered config file, private key dropped, burst of writes, world-writable script, protected file deleted).</sub>
+<sub>Everything in this recording is real: FileGuardian runs on Ubuntu as root while an ordinary user tampers with a config file, drops a key, deletes a protected file and starts a (harmless) ransomware script. The folder locked itself after the first few of 40 files.</sub>
 
 ---
 
@@ -36,6 +36,27 @@ python scripts/manage_users.py add alice --role analyst
 
 Set `FILEGUARDIAN_SECURE_COOKIES=1` when serving over HTTPS. `FILEGUARDIAN_AUTH=off` disables sign-in (only for a private, single-user machine).
 
+### Name the program behind every change (Linux)
+
+Run FileGuardian as root and the kernel itself reports who made each change:
+
+```bash
+sudo "$(which python)" app.py
+```
+
+Without root everything else works the same; attribution is then best-effort. Root also means that a hole in the dashboard would matter more, so keep it on `127.0.0.1` (the default).
+
+### Alert emails
+
+Set these before starting; the password is read from the environment only and never stored. Use an app password, not your normal one.
+
+```bash
+export FILEGUARDIAN_SMTP_HOST=smtp.gmail.com FILEGUARDIAN_SMTP_USER=you@gmail.com
+export FILEGUARDIAN_SMTP_PASSWORD=your-app-password FILEGUARDIAN_ALERT_EMAIL_TO=you@gmail.com
+```
+
+`FILEGUARDIAN_SMTP_PORT` defaults to 587. Nothing is sent to a mail server without encryption, except one on the same computer. Choose the severity and send a test email under **Policy & Settings**.
+
 ### Run the self-playing demo
 
 The demo mode makes the dashboard read-only and runs the scripted scenario from the recording above, so there is something to see straight away:
@@ -48,7 +69,7 @@ Without Docker: `FILEGUARDIAN_DEMO_MODE=1 python app.py`. The [live demo](https:
 
 In demo mode the dashboard is **read-only**: it is one shared public instance with no login, so visitors can see every page, alert, incident and export, but cannot stop monitoring, change rules or point the app at other paths. Running FileGuardian locally gives full control.
 
-The one exception is the **"Try it: attack the sandbox"** panel on the Live Activity page. Visitors can launch real attacks on the sandbox folder (tamper with an integrity-baselined config file, drop a private key, delete a protected file, hammer a file, make a script world-writable) and see how long FileGuardian takes to flag each one. Attacks come from a fixed catalogue, so visitors never supply a path or parameter. Each one is undone automatically after a few seconds, and requests are rate-limited per visitor and globally.
+The one exception is the **"Try it: attack the sandbox"** panel on the Live Activity page. Visitors can launch real attacks on the sandbox folder (tamper with an integrity-baselined config file, drop a private key, delete a protected file, hammer a file, make a script world-writable, act like ransomware) and see how long FileGuardian takes to flag each one. Attacks come from a fixed catalogue, so visitors never supply a path or parameter. Each one is undone automatically after a few seconds, and requests are rate-limited per visitor and globally.
 
 ---
 
@@ -65,7 +86,7 @@ flowchart TB
     end
     subgraph DET [Detection]
         direction LR
-        F["FIM check<br/>SHA-256 vs baseline"] --> R["Policy engine<br/>10 rules"]
+        F["FIM check<br/>SHA-256 vs baseline"] --> R["Policy engine<br/>12 rules"]
         R --> I["Incident grouping<br/>same file / same process"]
         R --> D[("SQLite (WAL)")]
     end
@@ -100,17 +121,19 @@ flowchart TB
   - `FIM_HASH_MISMATCH` (**CRITICAL**): Content alteration post-baseline.
   - `FIM_FILE_DELETED` (**CRITICAL**): Monitored file deleted, or renamed or moved away (also when a folder above it is).
   - `FIM_METADATA_DRIFT` (**HIGH**): Permissions or owner changed compared with the baseline.
-* **Live checks and full scans**: every change to a baselined file is compared as it happens; a full scan of the baseline runs on demand from the UI or API (there is no scheduler yet).
+* **Live checks and full scans**: every change to a baselined file is compared as it happens; a full scan of the baseline runs on demand or on a schedule (every 15 minutes to every week, under **Policy & Settings**). A scheduled scan also finds what changed while FileGuardian was not running, and raises an alert.
 
 ### 3. 🎯 Multi-Tier Process Attribution & Lineage
 * **Attribution Pipeline**:
-  - **Tier 1 (auditd, Linux)**: Reads kernel audit records from `/var/log/audit/audit.log` when `auditd` is running.
-  - **Tier 2 (/proc File Descriptor Traversal)**: Inspects `/proc/<pid>/fd` descriptor symlinks right after the event (Linux). On Windows this tier is off by default because scanning every process's handles is too slow per event.
+  - **Tier 1 (fanotify, Linux as root)**: the kernel reports the process with every change (Linux 5.9 or newer). The start of every program is watched too, so even `touch` or `rm`, gone within a millisecond, is named. No extra software or kernel module.
+  - **Tier 1b (auditd, Linux)**: Reads kernel audit records from `/var/log/audit/audit.log` when `auditd` is running.
+  - **Tier 2 (open for writing)**: without root, and on Windows, the process that still has the file open *for writing* just after the change. Programs that only read it (virus scanners, search indexers, `tail -f`) are never blamed, and if two could have done it, neither is.
 * **Process Lineage**: Resolves full executable path (`exe`), parent process ID (`ppid`), parent executable name (`parent_name`), command-line arguments (`cmdline`), UID, and username.
 * **Strict Confidence Scoring**: Explicitly rates attribution certainty:
-  - `VERIFIED`: From a kernel audit record.
-  - `MEDIUM`: A process had the file open just after the event.
-  - `UNVERIFIED`: No evidence of who made the change. Normal on Windows, and for short commands on Linux that exit before they can be seen.
+  - `VERIFIED`: Reported by the kernel (fanotify or auditd).
+  - `HIGH`: The process deleted the folder the file was in.
+  - `MEDIUM`: The only process with the file open for writing just after the event.
+  - `UNVERIFIED`: No evidence of who made the change. Normal on Windows and on Linux without root when the program has already closed the file.
 * **Zero Fabrication Principle**: FileGuardian never fabricates synthetic PIDs or processes for short-lived shell utilities (e.g., `touch`, `rm`).
 
 ### 4. ⚡ Policy Engine & Security Rules
@@ -122,12 +145,14 @@ flowchart TB
   - `UNAUTHORIZED_USER`: Flags a blocklisted user changing a protected file. Needs a known user, so it depends on process attribution.
   - `PERMISSION_DRIFT`: Flags world-writable files (Linux/macOS; Windows has no POSIX mode bits).
   - `PERM_CHANGE`: Flags any permission or attribute change.
+  - `LOOKS_ENCRYPTED`: A file's content no longer fits its name and is indistinguishable from random data, like a `.csv` full of random bytes or a `.docx` that does not start like one. Photos, archives and other naturally dense files are not affected.
+  - `MASS_ENCRYPTION` (**CRITICAL**): Several files (default 5) look encrypted within a minute: possible ransomware. All of them become one incident, and a folder with a folder lock is locked at once.
   - `FIM_HASH_MISMATCH`, `FIM_FILE_DELETED`, `FIM_METADATA_DRIFT`: see the FIM section above.
 * **Dynamic Persistence**: Toggle rules on/off or change thresholds live from the Web UI or REST API without restarting the server.
 * **Administrative Audit Trail**: Every policy change is recorded with the signed-in account, time, and old and new values in `policy_audit_trail`.
 
 ### 5. 🔒 Folder Lock (optional)
-* **What it does**: makes a folder read-only when too many changes happen in it within 60 seconds, the pattern of ransomware and bulk tampering. Set up per folder under **Policy & Settings**.
+* **What it does**: makes a folder read-only when too many changes happen in it within 60 seconds, or as soon as several files look encrypted, the pattern of ransomware and bulk tampering. Set up per folder under **Policy & Settings**.
 * **Dry run first**: a new folder only raises an alert when it *would* have locked, so you can pick a limit your normal work never reaches (default 50 changes).
 * **Unlocking**: an administrator enters their password again (rate-limited), or the folder unlocks itself after a time you set. A locked folder stays locked when FileGuardian restarts, and its settings cannot be changed to get around the password.
 * **How**: Windows gets one inheritable "deny writes" permission on the folder; Linux loses the write bits. What is needed to undo it is saved before anything is changed, so even a crash half-way can be undone, and every file gets its own permissions back.
@@ -136,7 +161,7 @@ flowchart TB
 * **Limits**: it reacts to changes, never to reading. Programs that already have a file open can finish writing to it, and anyone who may change the folder's permissions (its owner, an administrator, root) can undo the lock; doing so raises an alert. It limits damage and is not a replacement for backups. Docker and network drives may ignore permission changes, which is reported instead of claimed as a lock. The terminal monitor never locks.
 
 ### 6. ⏳ Security Incident Timeline & Temporal Correlation
-* **Automatic Correlation**: Clusters related suspicious events within a configurable window (default 300 s) into structured incident tickets (such as `INC-7KQ2-M9XD`), grouped by the same target file or the same attributed process.
+* **Automatic Correlation**: Clusters related suspicious events within a configurable window (default 300 s) into structured incident tickets (such as `INC-7KQ2-M9XD`), grouped by the same target file, the same process, or commands started from the same shell.
 * **Fact vs. Hypothesis Separation**: Strictly separates concrete filesystem facts (timestamp, path, user, operation) from heuristic correlation hypotheses in the incident timeline.
 * **Incident Lifecycle**: Manage incident status (`OPEN`, `INVESTIGATING`, `RESOLVED`, `FALSE_POSITIVE`).
 
@@ -144,6 +169,7 @@ flowchart TB
 * **Triage Lifecycle**: Track alerts through `NEW` ➔ `ACKNOWLEDGED` ➔ `INVESTIGATING` ➔ `RESOLVED` / `FALSE_POSITIVE`.
 * **Accountability & Notes**: Operators can assign responses, submit investigation notes, and timestamp resolutions.
 * **Live SSE Broadcast & Notifications**: Dispatches real-time Server-Sent Events to the browser at `/api/stream`, with optional desktop notifications.
+* **Emails**: alerts from a chosen severity up, at most one email every 5 minutes so that an attack does not fill the inbox. See [Alert emails](#alert-emails).
 
 ### 8. 🛡️ High-Concurrency SQLite WAL Engine
 * **SQLite 3 with WAL Mode**: Configured with `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 60000;`, and `PRAGMA synchronous = NORMAL;`.
@@ -189,6 +215,11 @@ FileGuardian/
 ├── core/                       # Core system logic & monitoring modules
 │   ├── monitor.py              # Central filesystem observer & event pipeline
 │   ├── fim.py                  # Cryptographic FIM (SHA-256 chunking, baseline, drift)
+│   ├── kernel_watch.py         # Asks the Linux kernel who made a change (fanotify)
+│   ├── win_writers.py          # Who has a file open for writing (Windows)
+│   ├── encryption.py           # Does a file look encrypted?
+│   ├── notify.py               # Alert emails
+│   ├── scan_schedule.py        # Integrity scans on a schedule
 │   ├── process_attribution.py  # Multi-tier process attribution & lineage resolver
 │   ├── policy_engine.py        # Dynamic rule evaluation & configuration engine
 │   ├── folder_lock.py          # Locks a folder when too much changes in it at once
@@ -410,6 +441,8 @@ The backend provides a comprehensive RESTful API under the `/api` prefix:
 | `PUT` | `/api/rules/<rule_id>` | Toggle rule enabled/disabled and update burst threshold |
 | `GET` | `/api/policy/config` | Retrieve active policy config key-values |
 | `POST` | `/api/policy/config` | Update policy parameters dynamically |
+| `GET` | `/api/notifications` | Email and scan schedule status (administrators) |
+| `POST` | `/api/notifications/test` | Send a test email |
 | `GET` | `/api/policy/audit` | Retrieve administrative policy modification audit trail |
 
 ### Tamper-Evident History
@@ -476,6 +509,9 @@ then builds the Docker image and smoke-tests it.
 | `test_functional_fixes.py`, `test_rename_away.py`, `test_own_files.py` | Protected files: changed, renamed or moved away, databases and logs; path restrictions; rule thresholds |
 | `test_auth.py`, `test_xss.py` | Sign-in, roles, sessions, rate limits, and unescaped output in the dashboard |
 | `test_watch_readiness.py`, `test_attrib_events.py`, `test_live_feed.py` | No missed first changes, prompt events, permission changes, live event stream |
+| `test_attribution.py` | Who made a change: the kernel's answer (CI runs these as root), writers vs readers, grouping |
+| `test_encryption.py` | Files that look encrypted, and no false alarm on ordinary ones |
+| `test_notify_and_schedule.py`, `test_small_fixes.py` | Emails sent to a local test server, scheduled scans, settings, readable buttons |
 | `test_folder_lock.py` | Folder lock on real folders: every kind of change blocked, exact restore, crash and restart, password, refused folders |
 | `test_log_integrity.py` | Tamper-evident history, attacked directly in the database file: edits, deletions, recalculated hashes, stolen or rewound keys |
 | `test_demo_mode.py`, `test_cli.py` | Read-only demo and sandbox attacks, terminal monitor |
@@ -494,7 +530,7 @@ docker run -p 127.0.0.1:5000:5000 -v /path/to/protect:/watch fileguardian
 
 Configuration is via environment variables: `FILEGUARDIAN_DATA_DIR`, `FILEGUARDIAN_LOG_DIR`,
 `FILEGUARDIAN_WATCH_DIR`, `FILEGUARDIAN_HOST`, `FILEGUARDIAN_PORT`, `FILEGUARDIAN_ALLOWED_HOSTS`,
-`FILEGUARDIAN_SECRET_KEY`, `FILEGUARDIAN_WINDOWS_HANDLE_SCAN`. With `pip install ".[prod]"` the app is
+`FILEGUARDIAN_SECRET_KEY`, and the `FILEGUARDIAN_SMTP_*` and `FILEGUARDIAN_ALERT_EMAIL_*` ones above. With `pip install ".[prod]"` the app is
 served by waitress instead of the Flask development server.
 
 ---
@@ -517,8 +553,9 @@ served by waitress instead of the Flask development server.
 
 * **Reads are not detected.** FileGuardian sees files being created, changed, renamed, deleted or having their permissions changed. Someone only opening or copying a file leaves no event.
 * **The user is often unknown.** The user comes from the process that made the change, so when the process cannot be identified the event says `unknown` instead of guessing.
-* **Windows process attribution** is disabled by default: scanning every process's open handles with psutil takes tens of seconds per event (measured ~48 s), so Windows events are reported as `UNVERIFIED`. Accurate attribution needs ETW (planned).
-* **Linux attribution** without auditd is best-effort (`/proc/*/fd` scan after the event), so short-lived processes are often missed. eBPF/fanotify-based attribution is planned.
+* **Windows process attribution** only works while a program still has the file open, so quick saves and deletions stay `UNVERIFIED`, and processes of other users or with administrator rights cannot be inspected. Complete attribution needs ETW, which needs an administrator (planned).
+* **Linux attribution** without root is best-effort in the same way. As root it is reported by the kernel; only the user and command line of a program that exits within a millisecond can be missing.
+* **Encryption detection** looks at content, so it reports a file after it was encrypted. It limits damage and is no replacement for backups. File types it does not know are not judged.
 * Tampering with the recorded history is detected, not prevented, and only a verification key kept elsewhere detects somebody who recalculates the log (see [Tamper-Evident History](#10--tamper-evident-history)).
 
 ---

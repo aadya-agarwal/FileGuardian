@@ -55,6 +55,7 @@ ATTR_BASELINE_MAX   = 50_000  # files whose permissions are remembered at start,
 
 # ─── Policy / Suspicious detection ───────────────────────────────────────────
 REPEATED_ACCESS_THRESHOLD = 10    # events per minute to flag
+MASS_ENCRYPTION_THRESHOLD = 5     # files that look encrypted within a minute to call it ransomware
 PROTECTED_FILES           = []    # list of absolute paths treated as protected
 PROTECTED_EXTENSIONS      = [".shadow", ".passwd", ".key", ".pem"]
 UNAUTHORIZED_USERS        = []    # users not allowed on protected paths
@@ -83,6 +84,16 @@ AUTH_ENABLED   = _env("AUTH", "on").strip().lower() not in ("off", "0", "false",
 SESSION_HOURS  = int(_env("SESSION_HOURS", 12))
 # Set to 1 when served over HTTPS so the session cookie is never sent in clear text
 SECURE_COOKIES = _env("SECURE_COOKIES", "0") == "1"
+
+# ─── Alert emails ─────────────────────────────────────────────────────────────
+# Off unless both a server and a recipient are set. Port 465 uses TLS from the start, any
+# other port switches to TLS before signing in. Only these variables hold the password.
+SMTP_HOST        = _env("SMTP_HOST", "").strip()
+SMTP_PORT        = int(_env("SMTP_PORT", 587))
+SMTP_USER        = _env("SMTP_USER", "")
+SMTP_PASSWORD    = _env("SMTP_PASSWORD", "")
+ALERT_EMAIL_FROM = _env("ALERT_EMAIL_FROM", "").strip()
+ALERT_EMAIL_TO   = [a.strip() for a in _env("ALERT_EMAIL_TO", "").split(",") if a.strip()]
 
 # ─── Public demo mode ─────────────────────────────────────────────────────────
 # Read-only dashboard + scripted scenario of real file operations in the watch folder.

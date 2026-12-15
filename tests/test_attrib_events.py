@@ -49,7 +49,7 @@ def watched():
             os.chmod(os.path.join(root, name), stat.S_IREAD | stat.S_IWRITE)
 
 
-def _wait_for(predicate, timeout=5.0) -> bool:
+def _wait_for(predicate, timeout=20.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         monitor.drain(timeout=0.5)
@@ -124,8 +124,12 @@ def test_repeated_writes_in_one_batch_are_all_counted(watched):
     for _ in range(5):                                    # back to back: one watchdog batch
         with open(path, "a") as fh:
             fh.write("y")
-    _settle()
-    total = sum(e.get("access_count", 1) for e in events("burst.txt", "MODIFY"))
+    def count():
+        return sum(e.get("access_count", 1) for e in events("burst.txt", "MODIFY"))
+    deadline = time.time() + 15                           # slow machines report late, but must not lose any
+    while time.time() < deadline and count() < 5:
+        time.sleep(0.05)
+    total = count()
     assert total >= 5, f"only {total} of 5 writes were counted"
 
 

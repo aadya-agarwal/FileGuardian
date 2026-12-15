@@ -108,6 +108,7 @@ _REVIEWED_SAFE = {
         # Tamper-evident history: each is a fixed string or built from esc()/fgTime() above its use
         "badge", "problems", "notes", "review", "fgTime(d.checked_at)", "fgTime(d.started_at)", "fgTime(n.at)",
         "hidden > 0 ? `<p class=\"lock-note\">and ${esc(hidden)} more</p>` : ''",
+        "fgTime(Math.max(d.next_scan, Date.now() / 1000))",
         "fixed", "remove", "LOCK_ADMIN ? buttons : ''",
         "r.mode === 'dry_run' ? 'selected' : ''", "r.mode === 'on' ? 'selected' : ''",
     },

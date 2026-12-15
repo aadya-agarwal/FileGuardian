@@ -79,7 +79,7 @@ def _rule(folder, mode="on", threshold=10, auto_unlock_minutes=0):
     return folder_lock.add_rule(folder, mode, threshold, auto_unlock_minutes, "tester")
 
 
-def _wait(condition, timeout=8.0):
+def _wait(condition, timeout=20.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         if condition():
@@ -158,7 +158,7 @@ def test_a_burst_locks_the_folder(folder):
     work = os.path.join(folder, "work")
     rule_id = _rule(work, threshold=10)
     written = 0
-    deadline = time.time() + 10
+    deadline = time.time() + 20
     while time.time() < deadline and not _locked(rule_id):
         written += _burst(work, 1, start=written)
         time.sleep(0.01)

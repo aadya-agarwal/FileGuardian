@@ -15,13 +15,15 @@ import logging
 import os
 import queue
 import threading
+import time
 from ctypes import wintypes
 from typing import List, Optional
 
 logger = logging.getLogger(__name__)
 
 TIMEOUT_SECS = 0.25
-_MAX_TIMEOUTS = 3
+_MAX_TIMEOUTS = 3                 # in a row, then leave it alone for a while
+PAUSE_SECS = 60.0
 
 _FILE_READ_ATTRIBUTES, _SHARE_ALL, _OPEN_EXISTING, _BACKUP_SEMANTICS = 0x80, 0x7, 3, 0x02000000
 _FileProcessIdsUsingFile, _ProcessHandleInformation = 47, 51
@@ -148,11 +150,14 @@ def _find(path: str) -> Optional[int]:
 _requests: "queue.Queue" = queue.Queue()
 _thread: Optional[threading.Thread] = None
 _timeouts = 0
+_paused_until = 0.0
 
 
 def _run() -> None:
     while True:
         path, answer = _requests.get()
+        if not _requests.empty():
+            continue                      # nobody waits for this one any more
         try:
             answer.put(_find(path))
         except Exception as exc:
@@ -162,8 +167,8 @@ def _run() -> None:
 
 def writer_of(path: str) -> Optional[int]:
     """The one process that has `path` open for writing, or None if that cannot be shown."""
-    global _thread, _timeouts
-    if _timeouts >= _MAX_TIMEOUTS:
+    global _thread, _timeouts, _paused_until
+    if time.monotonic() < _paused_until:
         return None
     if _thread is None or not _thread.is_alive():
         _thread = threading.Thread(target=_run, daemon=True, name="win-writers")
@@ -176,6 +181,7 @@ def writer_of(path: str) -> Optional[int]:
         return result
     except queue.Empty:
         _timeouts += 1
-        if _timeouts == _MAX_TIMEOUTS:
-            logger.warning("Windows does not answer who writes to a file; not asking any more")
+        if _timeouts >= _MAX_TIMEOUTS:
+            _timeouts, _paused_until = 0, time.monotonic() + PAUSE_SECS
+            logger.info("Windows is slow to answer who writes to a file; not asking for %.0f s", PAUSE_SECS)
         return None

@@ -35,7 +35,7 @@ AUTH = {"X-CSRF-Token": csrf_token()}
 
 def test_rule_ids_are_explicit_and_unique():
     ids = [rid for rid, _ in policy_engine.ALL_RULES]
-    assert len(ids) == len(set(ids)) == 10
+    assert len(ids) == len(set(ids)) == 12
     for rid, fn in policy_engine.ALL_RULES:
         assert fn.rule_id == rid
 

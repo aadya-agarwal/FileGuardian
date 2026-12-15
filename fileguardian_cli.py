@@ -160,7 +160,7 @@ def main(argv=None):
     print(f"{C.DIM}Platform: {config.IS_LINUX and 'Linux (inotify)' or 'Windows (ReadDirectoryChangesW)'}{C.RESET}")
     print(f"Watch dir: {C.CYAN}{watch_dir}{C.RESET}")
     print(f"Database:  {C.CYAN}{config.DB_PATH}{C.RESET}")
-    print(f"{C.DIM}Press Ctrl+C to stop.{C.RESET}\n")
+    print(f"{C.DIM}Starting...{C.RESET}")
 
     # Init DB and policies
     db.init_db()
@@ -175,6 +175,8 @@ def main(argv=None):
     except Exception as exc:
         print(f"{C.RED}Failed to start monitoring: {exc}{C.RESET}")
         sys.exit(1)
+    # Only now: whoever reads this may rely on the next change being seen
+    print(f"{C.DIM}Watching. Press Ctrl+C to stop.{C.RESET}\n")
 
     def _shutdown():
         print(f"\n\n{C.YELLOW}FileGuardian CLI stopping…{C.RESET}")
